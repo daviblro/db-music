@@ -10,6 +10,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); ver
 
 ## Unreleased
 
+## [0.1.3] - 2026-12-18
+
 ### Added
 
 - A Queue tab can be added to the bottom bar, and the home screen has new rows: Daily mixes, Hidden gems,
@@ -94,6 +96,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); ver
 - **Settings › About › Check for updates** installs new versions from inside the app, and a *What's new* dialog
   after an update shows what changed.
 
+[0.1.3]: https://github.com/daviblro/music-player/releases/tag/v0.1.3
 [0.1.2]: https://github.com/daviblro/music-player/releases/tag/v0.1.2
 [0.1.1]: https://github.com/daviblro/music-player/releases/tag/v0.1.1
 [0.1.0]: https://github.com/daviblro/music-player/releases/tag/v0.1.0
