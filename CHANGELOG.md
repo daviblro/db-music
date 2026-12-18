@@ -10,6 +10,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); ver
 
 ## Unreleased
 
+## [0.1.5] - 2026-12-18
+
 ### Added
 
 - **Mini player:** swipe it down to stop playback and clear the queue, so it goes away.
@@ -117,6 +119,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); ver
 - **Settings › About › Check for updates** installs new versions from inside the app, and a *What's new* dialog
   after an update shows what changed.
 
+[0.1.5]: https://github.com/daviblro/music-player/compare/v0.1.4...v0.1.5
 [0.1.4]: https://github.com/daviblro/music-player/releases/tag/v0.1.4
 [0.1.3]: https://github.com/daviblro/music-player/releases/tag/v0.1.3
 [0.1.2]: https://github.com/daviblro/music-player/releases/tag/v0.1.2
