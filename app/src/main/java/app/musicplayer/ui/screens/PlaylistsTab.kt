@@ -77,6 +77,7 @@ import androidx.compose.ui.unit.sp
 import app.musicplayer.App
 import app.musicplayer.data.CoverStore
 import app.musicplayer.data.Playlist
+import app.musicplayer.data.ExtraFormats
 import app.musicplayer.data.PlaylistRepository
 import app.musicplayer.data.SortKey
 import app.musicplayer.data.SortOrder
@@ -124,9 +125,9 @@ fun PlaylistsScreen() {
         if (playlists.isEmpty()) {
             EmptyState(Icons.AutoMirrored.Filled.PlaylistAdd, "No playlists found", "You can either create a new playlist or import a playlist by clicking on the '+' button")
         } else LazyVerticalGrid(
-            GridCells.Fixed(if (s.playlistsGrid) 2 else 1), Modifier.fillMaxSize(),
+            GridCells.Fixed(if (s.playlistsGrid) s.playlistColumns else 1), Modifier.fillMaxSize(),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 96.dp),
-            horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(if (s.playlistsGrid) 14.dp else 2.dp),
+            horizontalArrangement = Arrangement.spacedBy(if (s.playlistColumns >= 4) 10.dp else 16.dp), verticalArrangement = Arrangement.spacedBy(if (s.playlistsGrid) 14.dp else 2.dp),
         ) {
             item(span = { GridItemSpan(maxLineSpan) }) {
                 Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -136,15 +137,15 @@ fun PlaylistsScreen() {
             }
             item(span = { GridItemSpan(maxLineSpan) }) {
                 SortBar(s.playlistSort, listOf(SortKey.NAME, SortKey.SONG_COUNT, SortKey.DATE_ADDED), app.settings::setPlaylistSort,
-                    grid = s.playlistsGrid, onGrid = app.settings::setPlaylistsGrid, bottomPadding = 4.dp, eyebrow = "Playlists")
+                    grid = s.playlistsGrid, onGrid = app.settings::setPlaylistsGrid, columns = s.playlistColumns, onColumns = app.settings::setPlaylistColumns, bottomPadding = 4.dp, eyebrow = "Playlists")
             }
             items(sorted, key = { it.id }) { pl ->
-                if (s.playlistsGrid) PlaylistGridCard(pl, onMenu = { menuFor = pl }) else PlaylistListRow(pl, onMenu = { menuFor = pl })
+                if (s.playlistsGrid) PlaylistGridCard(pl, s.playlistColumns, onMenu = { menuFor = pl }) else PlaylistListRow(pl, onMenu = { menuFor = pl })
             }
         }
-        Box(Modifier.align(Alignment.BottomEnd).padding(20.dp)) {
-            FloatingActionButton(onClick = { fabMenu = true }, containerColor = MaterialTheme.colorScheme.primaryContainer, shape = RoundedCornerShape(24.dp), modifier = Modifier.size(80.dp)) {
-                Icon(Icons.Default.Add, "Create playlist", Modifier.size(32.dp))
+        Box(Modifier.align(Alignment.BottomEnd).padding(16.dp)) {
+            FloatingActionButton(onClick = { fabMenu = true }, containerColor = MaterialTheme.colorScheme.primaryContainer, shape = RoundedCornerShape(16.dp), modifier = Modifier.size(56.dp)) {
+                Icon(Icons.Default.Add, "Create playlist", Modifier.size(24.dp))
             }
             DropdownMenu(fabMenu, { fabMenu = false }) {
                 DropdownMenuItem(text = { Text("External playlist") }, leadingIcon = { Icon(Icons.Outlined.LibraryMusic, null) }, onClick = { fabMenu = false; external = true })
@@ -186,61 +187,73 @@ private fun Playlist.subtitle(): String =
     "${songs.size} ${if (songs.size == 1) "Song" else "Songs"}" + (folder?.let { " · ${it.substringAfterLast('/')}" } ?: "")
 
 /**
- * Makes a playlist follow a folder (or creates one that does, when [pl] is null). Its songs then track
- * the folder: added, removed or edited files update the playlist on the next library scan.
+ * "Playlist from folder" ([pl] null) or "Follow a folder" for [pl]. The folder comes from the system folder
+ * picker, which opens straight away. A following playlist tracks the folder: added, removed or edited files
+ * update it on the next library scan. A new playlist can also just copy the folder's songs once.
  */
 @Composable
 private fun FollowFolderDialog(pl: Playlist?, onDismiss: () -> Unit) {
     val app = App.instance
     val actions = LocalActions.current
     val lib by app.repository.library.collectAsState()
-    val choices = remember(lib) { PlaylistRepository.folderChoices(lib) }
     val root = remember { android.os.Environment.getExternalStorageDirectory().path }
-    fun label(p: String) = p.removePrefix(root).trimStart('/').ifEmpty { "Every folder on the device" }
     var picked by remember { mutableStateOf(pl?.folder) }
     var sub by remember { mutableStateOf(pl?.subfolders ?: true) }
+    var follow by remember { mutableStateOf(true) }
     var name by remember { mutableStateOf("") }
-    val count = picked?.let { p -> lib.songs.count { PlaylistRepository.inFolder(it, p, sub) } }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        val path = uri?.let { runCatching { ExtraFormats.pathFor(android.provider.DocumentsContract.getTreeDocumentId(it)).trimEnd('/') }.getOrNull() }
+        if (path != null) picked = path else if (picked == null) onDismiss()
+    }
+    LaunchedEffect(Unit) { if (picked == null) picker.launch(null) }
+    val folder = picked ?: return
+    val folderName = if (folder == root) "Internal storage" else folder.substringAfterLast('/')
+    val songs = remember(lib, folder, sub) { lib.songs.filter { PlaylistRepository.inFolder(it, folder, sub) }.sortedBy { it.path.lowercase() } }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (pl == null) "Playlist from folder" else "Follow a folder") },
         text = {
             Column {
                 if (pl == null) androidx.compose.material3.OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true,
-                    placeholder = { Text(picked?.substringAfterLast('/') ?: "Playlist") }, modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp))
-                Text(
-                    "Songs added to, removed from or edited in the folder update the playlist automatically." +
-                        if (pl != null && pl.songs.isNotEmpty()) " Songs that aren't in the folder will be removed from it." else "",
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                if (choices.isEmpty()) Text("No folders found", Modifier.padding(vertical = 16.dp))
-                androidx.compose.foundation.lazy.LazyColumn(Modifier.padding(top = 8.dp).heightIn(max = 300.dp)) {
-                    items(choices.size) { i ->
-                        val p = choices[i]
-                        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { picked = p }.padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                            androidx.compose.material3.RadioButton(selected = picked == p, onClick = { picked = p })
-                            Column(Modifier.weight(1f)) {
-                                Text(if (p == root) "Internal storage" else p.substringAfterLast('/'), style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(label(p), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
+                    placeholder = { Text(folderName) }, modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp))
+                Surface(onClick = { picker.launch(null) }, shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainerHighest) {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Outlined.FolderOpen, null, tint = MaterialTheme.colorScheme.primary)
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(folderName, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(folder.removePrefix(root).trimStart('/').ifEmpty { folder }, style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
+                        Text("Change", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                     }
                 }
-                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { sub = !sub }.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.fillMaxWidth().padding(top = 8.dp).clip(RoundedCornerShape(12.dp)).clickable { sub = !sub }, verticalAlignment = Alignment.CenterVertically) {
                     androidx.compose.material3.Checkbox(sub, { sub = it })
                     Text("Include subfolders", Modifier.weight(1f))
-                    count?.let { Text("$it ${if (it == 1) "song" else "songs"}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    Text("${songs.size} ${if (songs.size == 1) "song" else "songs"}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
+                if (pl == null) Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { follow = !follow }, verticalAlignment = Alignment.CenterVertically) {
+                    androidx.compose.material3.Checkbox(follow, { follow = it })
+                    Text("Follow this folder", Modifier.weight(1f))
+                }
+                Text(
+                    when {
+                        pl == null && !follow -> "The playlist gets the folder's songs now and won't change with it."
+                        pl != null && pl.songs.isNotEmpty() -> "Songs added to, removed from or edited in the folder update the playlist automatically. Songs that aren't in the folder will be removed from it."
+                        else -> "Songs added to, removed from or edited in the folder update the playlist automatically."
+                    },
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 12.dp, top = 4.dp),
+                )
             }
         },
         confirmButton = {
-            TextButton(enabled = picked != null, onClick = {
-                val p = picked ?: return@TextButton
+            TextButton(onClick = {
                 app.scope.launch {
-                    val id = pl?.id ?: app.playlists.create(name.trim().ifEmpty { p.substringAfterLast('/').ifEmpty { "Playlist" } })
-                    app.playlists.follow(id, p, sub)
+                    val id = pl?.id ?: app.playlists.create(name.trim().ifEmpty { folderName }, songs)
+                    if (pl != null || follow) app.playlists.follow(id, folder, sub)
                 }
-                actions.toast(if (pl == null) "Playlist created" else "Following ${p.substringAfterLast('/')}")
+                actions.toast(if (pl == null) "Playlist created" else "Following $folderName")
                 onDismiss()
             }) { Text(if (pl == null) "Create" else "Follow") }
         },
@@ -259,18 +272,26 @@ private fun BigShortcut(icon: ImageVector, label: String, bg: Color, fg: Color, 
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun PlaylistGridCard(pl: Playlist, onMenu: () -> Unit) {
+private fun PlaylistGridCard(pl: Playlist, columns: Int, onMenu: () -> Unit) {
     val app = App.instance
     val actions = LocalActions.current
+    // Smaller corners, type and controls as the columns get narrower.
+    val corner = when (columns) { 2 -> 30.dp; 3 -> 22.dp; else -> 16.dp }
+    val shape = RoundedCornerShape(corner)
     Column(Modifier.combinedClickable(onClick = { actions.navigate(Routes.playlist(pl.id)) }, onLongClick = onMenu)) {
-        Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(30.dp)).background(MaterialTheme.colorScheme.surfaceContainer)) {
-            Artwork(pl.artUri, Modifier.fillMaxSize(), RoundedCornerShape(30.dp), Icons.AutoMirrored.Filled.QueueMusic)
-            IconButton(onClick = onMenu, modifier = Modifier.align(Alignment.TopEnd).padding(6.dp)) { Icon(Icons.Default.MoreVert, "More options") }
-            Surface(onClick = { if (pl.songs.isNotEmpty()) app.player.play(pl.songs) }, shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.85f),
-                modifier = Modifier.align(Alignment.BottomStart).padding(12.dp).size(48.dp)) { Icon(Icons.Default.PlayArrow, "Play", Modifier.padding(12.dp)) }
+        Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(shape).background(MaterialTheme.colorScheme.surfaceContainer)) {
+            Artwork(pl.artUri, Modifier.fillMaxSize(), shape, Icons.AutoMirrored.Filled.QueueMusic)
+            if (columns <= 3) {
+                IconButton(onClick = onMenu, modifier = Modifier.align(Alignment.TopEnd).padding(if (columns == 2) 6.dp else 0.dp)) { Icon(Icons.Default.MoreVert, "More options") }
+                val play = if (columns == 2) 48.dp else 36.dp
+                Surface(onClick = { if (pl.songs.isNotEmpty()) app.player.play(pl.songs) }, shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.85f),
+                    modifier = Modifier.align(Alignment.BottomStart).padding(if (columns == 2) 12.dp else 8.dp).size(play)) { Icon(Icons.Default.PlayArrow, "Play", Modifier.padding(play / 4)) }
+            }
         }
-        Text(pl.name, style = MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 8.dp))
-        Text(pl.subtitle(), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        val title = when (columns) { 2 -> 18.sp; 3 -> 15.sp; 4 -> 13.sp; else -> 12.sp }
+        Text(pl.name, style = MaterialTheme.typography.titleMedium.copy(fontSize = title), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = if (columns >= 4) 5.dp else 8.dp))
+        Text(if (columns >= 4) "${pl.songs.size} ${if (pl.songs.size == 1) "Song" else "Songs"}" else pl.subtitle(), maxLines = 1, overflow = TextOverflow.Ellipsis,
+            style = if (columns == 2) MaterialTheme.typography.bodyLarge else MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 

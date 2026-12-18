@@ -41,8 +41,10 @@ and drives the feature list below.
 * **Songs**: sort pill + shuffle; rows with 56dp rounded art, title, "artist · mm:ss", ⋮.
   Now-playing row highlighted with accent title + animated bars.
 * **Playlists**: empty state ("No playlists found" + hint) + FAB "+" (create / import m3u).
-  Clone addition: a playlist can follow a folder (FAB "Playlist from folder", or "Follow a folder" /
-  "Stop following folder" in its menu; optional subfolders). On every library rescan the songs still in
+  Clone additions: grid of 2-5 columns (tap the selected grid button). A playlist can follow a folder
+  chosen with the system folder picker (FAB "Playlist from folder", with a "Follow this folder" checkbox
+  to copy the songs once instead; or "Follow a folder" / "Stop following folder" in its menu; optional
+  subfolders). On every library rescan the songs still in
   the folder keep their order, ones that left are dropped and new ones are appended by path.
 * **Song menu (bottom sheet)**: header (art, title, "artist · album", heart) then grouped
   cards: [Play next, Add to queue, Add to playlist, Pin to home] [Go to album, Go to artist,

@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.Album
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Person
@@ -260,6 +261,9 @@ fun SortBar(
     onShuffle: (() -> Unit)? = null,
     grid: Boolean? = null,
     onGrid: (Boolean) -> Unit = {},
+    /** Grid column count; when set, tapping the selected grid button offers 2-5 columns. */
+    columns: Int? = null,
+    onColumns: (Int) -> Unit = {},
     bottomPadding: Dp = 12.dp,
     eyebrow: String? = null,
     sheetHeader: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit = {},
@@ -286,7 +290,30 @@ fun SortBar(
             Surface(shape = RoundedCornerShape(50), color = MaterialTheme.colorScheme.surfaceContainer) {
                 Row(Modifier.padding(start = 3.dp, end = 3.dp, top = 3.dp, bottom = 3.dp)) {
                     SegIcon(Icons.AutoMirrored.Filled.List, "List view", !grid) { onGrid(false) }
-                    SegIcon(Icons.Default.GridView, "Grid view", grid) { onGrid(true) }
+                    Box {
+                        var colMenu by remember { mutableStateOf(false) }
+                        if (columns != null && grid) {
+                            Surface(
+                                onClick = { colMenu = true }, shape = RoundedCornerShape(50), color = MaterialTheme.colorScheme.secondaryContainer,
+                                modifier = Modifier.height(34.dp),
+                            ) {
+                                Row(Modifier.padding(start = 11.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Default.GridView, "Grid view, $columns columns", Modifier.size(18.dp))
+                                    Spacer(Modifier.width(5.dp))
+                                    Text("$columns", style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold))
+                                }
+                            }
+                        } else SegIcon(Icons.Default.GridView, "Grid view", grid) { onGrid(true) }
+                        androidx.compose.material3.DropdownMenu(colMenu, { colMenu = false }) {
+                            (2..5).forEach { n ->
+                                androidx.compose.material3.DropdownMenuItem(
+                                    text = { Text("$n columns", fontWeight = if (n == columns) FontWeight.Bold else null) },
+                                    trailingIcon = { if (n == columns) Icon(Icons.Default.Check, null) },
+                                    onClick = { colMenu = false; onColumns(n) },
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }

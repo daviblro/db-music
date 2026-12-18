@@ -10,6 +10,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); ver
 
 ## Unreleased
 
+## [0.1.6] - 2026-12-18
+
+### Added
+
+- **Playlists:** the grid can show 2, 3, 4 or 5 columns. With the grid on, tap the grid button to choose.
+- **Playlists › + › Playlist from folder** has a *Follow this folder* checkbox. Untick it to copy the folder's songs
+  once without keeping the playlist in step with the folder.
+
+### Changed
+
+- **Playlists:** the + button is smaller.
+- Choosing a folder for a playlist now opens the system folder picker instead of a list of folders.
+
 ## [0.1.5] - 2026-12-18
 
 ### Added
@@ -119,6 +132,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); ver
 - **Settings › About › Check for updates** installs new versions from inside the app, and a *What's new* dialog
   after an update shows what changed.
 
+[0.1.6]: https://github.com/daviblro/music-player/releases/tag/v0.1.6
 [0.1.5]: https://github.com/daviblro/music-player/releases/tag/v0.1.5
 [0.1.4]: https://github.com/daviblro/music-player/releases/tag/v0.1.4
 [0.1.3]: https://github.com/daviblro/music-player/releases/tag/v0.1.3
