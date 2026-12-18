@@ -48,14 +48,14 @@ class MediaRepository(
     private val loaded = MutableStateFlow(false)
 
     private data class LibOpts(
-        val multiArtists: Boolean, val artistSep: String, val multiGenres: Boolean, val genreSep: String,
+        val multiArtists: Boolean, val artistSep: String, val artistWords: String, val multiGenres: Boolean, val genreSep: String, val genreWords: String,
         val minDur: Int, val maxDur: Int, val singles: Boolean,
     )
 
     val library: StateFlow<Library> = combine(
         raw, loaded, dao.blacklist(),
         settings.state.map {
-            LibOpts(it.multipleArtists, it.artistSeparators, it.multipleGenres, it.genreSeparators, it.minDurationSec, it.maxDurationSec, it.includeSingles)
+            LibOpts(it.multipleArtists, it.artistSeparators, it.artistWords, it.multipleGenres, it.genreSeparators, it.genreWords, it.minDurationSec, it.maxDurationSec, it.includeSingles)
         }.distinctUntilChanged(),
     ) { songs, isLoaded, blacklist, o ->
         build(songs, blacklist, o, isLoaded)
@@ -151,21 +151,8 @@ class MediaRepository(
 
     private fun String?.orUnknown() = if (this.isNullOrBlank() || this == "<unknown>") "Unknown" else this
 
-    private fun split(value: String, enabled: Boolean, seps: String): List<String> {
-        if (!enabled || seps.isEmpty()) return listOf(value)
-        // A backslash before a separator escapes it (e.g. AC\/DC).
-        val parts = mutableListOf<String>()
-        val sb = StringBuilder()
-        var i = 0
-        while (i < value.length) {
-            val ch = value[i]
-            if (ch == '\\' && i + 1 < value.length) { sb.append(value[i + 1]); i += 2; continue }
-            if (seps.contains(ch)) { parts += sb.toString(); sb.clear() } else sb.append(ch)
-            i++
-        }
-        parts += sb.toString()
-        return parts.map { it.trim() }.filter { it.isNotEmpty() }.ifEmpty { listOf(value) }
-    }
+    private fun split(value: String, enabled: Boolean, seps: String, words: String = ""): List<String> =
+        if (!enabled) listOf(value) else NameSplitter.split(value, seps, words)
 
     private fun build(all: List<Song>, blacklist: List<String>, o: LibOpts, isLoaded: Boolean): Library {
         val songs = all.filter { s ->
@@ -180,13 +167,13 @@ class MediaRepository(
         fun artistsFrom(key: (Song) -> String): List<Artist> {
             val map = LinkedHashMap<String, MutableList<Song>>()
             songs.forEach { s ->
-                split(key(s), o.multiArtists, o.artistSep).forEach { name ->
+                split(key(s), o.multiArtists, o.artistSep, o.artistWords).forEach { name ->
                     map.getOrPut(name.lowercase()) { mutableListOf() }.add(s)
                 }
             }
             return map.values.map { list ->
-                val name = split(key(list.first()), o.multiArtists, o.artistSep)
-                    .firstOrNull { n -> list.all { s -> split(key(s), o.multiArtists, o.artistSep).any { it.equals(n, true) } } }
+                val name = split(key(list.first()), o.multiArtists, o.artistSep, o.artistWords)
+                    .firstOrNull { n -> list.all { s -> split(key(s), o.multiArtists, o.artistSep, o.artistWords).any { it.equals(n, true) } } }
                     ?: key(list.first())
                 Artist(name, list, list.map { it.albumId }.distinct().mapNotNull { albumsById[it] })
             }
@@ -194,7 +181,7 @@ class MediaRepository(
 
         val genres = LinkedHashMap<String, MutableList<Song>>()
         songs.forEach { s ->
-            if (s.genre.isNotBlank()) split(s.genre, o.multiGenres, o.genreSep).forEach { g -> genres.getOrPut(g) { mutableListOf() }.add(s) }
+            if (s.genre.isNotBlank()) split(s.genre, o.multiGenres, o.genreSep, o.genreWords).forEach { g -> genres.getOrPut(g) { mutableListOf() }.add(s) }
         }
         val folders = songs.groupBy { it.folder }.map { (p, l) -> Folder(p, l.sortedBy { it.fileName.lowercase() }) }
             .sortedBy { it.name.lowercase() }

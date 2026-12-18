@@ -117,15 +117,21 @@ fun SongRow(
     trailing: (@Composable () -> Unit)? = null,
     onMenu: (() -> Unit)? = null,
     highlightQuery: String? = null,
+    pool: List<Song>? = null,
 ) {
     val actions = LocalActions.current
     val ps by App.instance.player.state.collectAsState()
     val isCurrent = ps.current?.id == song.id
+    val selecting = actions.selection.isNotEmpty()
+    val selected = selecting && actions.selection.any { it.id == song.id }
     Row(
         modifier
             .fillMaxWidth()
-            .background(if (isCurrent) MaterialTheme.colorScheme.surfaceContainerHigh else Color.Transparent)
-            .combinedClickable(onClick = onClick, onLongClick = { actions.openSongMenu(song) })
+            .background(when { selected -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f); isCurrent -> MaterialTheme.colorScheme.surfaceContainerHigh; else -> Color.Transparent })
+            .combinedClickable(
+                onClick = { if (selecting) actions.toggleSelect(song, pool ?: listOf(song)) else onClick() },
+                onLongClick = { actions.toggleSelect(song, pool ?: listOf(song)) },
+            )
             .height(76.dp)
             .padding(start = 19.dp, end = 0.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -222,7 +228,9 @@ fun ArtistGridItem(artist: Artist, modifier: Modifier = Modifier) {
 @Composable
 fun ArtistImage(artist: Artist, modifier: Modifier = Modifier, shape: Shape = CircleShape) {
     val remote by ArtistImages.image(artist.name)
-    Artwork(remote ?: artist.artUri, modifier, shape, Icons.Default.Person)
+    val v by app.musicplayer.data.CoverStore.version.collectAsState()
+    val custom = remember(v, artist.name) { app.musicplayer.data.CoverStore.customUri("artist:${artist.name}") }
+    Artwork(custom ?: remote ?: artist.artUri, modifier, shape, Icons.Default.Person)
 }
 
 @Composable
@@ -253,6 +261,8 @@ fun SortBar(
     grid: Boolean? = null,
     onGrid: (Boolean) -> Unit = {},
     bottomPadding: Dp = 12.dp,
+    eyebrow: String? = null,
+    sheetHeader: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit = {},
 ) {
     var open by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 14.dp, top = 12.dp, bottom = bottomPadding).height(40.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -264,15 +274,7 @@ fun SortBar(
                     Icon(if (sort.ascending) Icons.Default.ArrowUpward else Icons.Default.ArrowDownward, null, Modifier.size(14.dp))
                 }
             }
-            DropdownMenu(open, { open = false }) {
-                keys.forEach { k ->
-                    DropdownMenuItem(
-                        text = { Text(k.label.lowercase().replaceFirstChar { it.uppercase() }, fontWeight = if (k == sort.key) FontWeight.Bold else null) },
-                        trailingIcon = { if (k == sort.key) Icon(if (sort.ascending) Icons.Default.ArrowUpward else Icons.Default.ArrowDownward, null) },
-                        onClick = { onSort(if (k == sort.key) sort.copy(ascending = !sort.ascending) else SortOrder(k, true)); open = false },
-                    )
-                }
-            }
+            if (open) SortSheet(eyebrow, sort, keys, onSort, { open = false }, sheetHeader)
         }
         Spacer(Modifier.weight(1f))
         if (onShuffle != null) {
@@ -338,4 +340,36 @@ fun RoundIconButton(icon: ImageVector, desc: String, size: Dp = 40.dp, container
     Surface(onClick = onClick, shape = CircleShape, color = container, modifier = Modifier.size(size)) {
         Icon(icon, desc, Modifier.padding(size / 4))
     }
+}
+
+
+/** Sort sheet: eyebrow, "Sort by", ascending / descending toggle, optional switches, then option cards. */
+@Composable
+fun SortSheet(
+    eyebrow: String?, sort: SortOrder, keys: List<SortKey>, onSort: (SortOrder) -> Unit, onDismiss: () -> Unit,
+    header: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit = {},
+) {
+    app.musicplayer.ui.settings.OptionSheet("Sort by", eyebrow, keys.map { it to it.title }, sort.key, onDismiss = onDismiss, header = {
+        app.musicplayer.ui.settings.PillSegments(listOf("↑  Ascending", "↓  Descending"), if (sort.ascending) 0 else 1) { onSort(sort.copy(ascending = it == 0)) }
+        Spacer(Modifier.height(10.dp))
+        header()
+        Spacer(Modifier.height(6.dp))
+    }) { k -> onSort(sort.copy(key = k)); onDismiss() }
+}
+
+
+/** Opens the photo picker and hands back the picked image, re-encoded as a JPEG of at most 1200 px. */
+@Composable
+fun rememberArtworkPicker(onPicked: (ByteArray) -> Unit): () -> Unit {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val launcher = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia()) { uri ->
+        uri ?: return@rememberLauncherForActivityResult
+        runCatching {
+            val bmp = ctx.contentResolver.openInputStream(uri)!!.use { android.graphics.BitmapFactory.decodeStream(it) }
+            val scale = minOf(1f, 1200f / maxOf(bmp.width, bmp.height))
+            val out = if (scale < 1f) android.graphics.Bitmap.createScaledBitmap(bmp, (bmp.width * scale).toInt(), (bmp.height * scale).toInt(), true) else bmp
+            java.io.ByteArrayOutputStream().also { out.compress(android.graphics.Bitmap.CompressFormat.JPEG, 92, it) }.toByteArray()
+        }.getOrNull()?.let(onPicked)
+    }
+    return { launcher.launch(androidx.activity.result.PickVisualMediaRequest(androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly)) }
 }

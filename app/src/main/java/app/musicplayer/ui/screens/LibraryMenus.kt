@@ -1,5 +1,6 @@
 package app.musicplayer.ui.screens
 
+import app.musicplayer.ui.theme.MonoFamily
 import android.app.Activity
 import android.content.Intent
 import android.os.Build
@@ -7,6 +8,8 @@ import android.provider.MediaStore
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -129,7 +132,7 @@ fun MenuGroup(items: List<MenuItem>, onDismiss: () -> Unit) {
 }
 
 @Composable
-private fun SheetHeader(title: String, subtitle: String, art: Any?, trailing: @Composable () -> Unit = {}) {
+fun SheetHeader(title: String, subtitle: String, art: Any?, trailing: @Composable () -> Unit = {}) {
     Row(Modifier.padding(horizontal = 17.dp), verticalAlignment = Alignment.CenterVertically) {
         Artwork(art, Modifier.size(48.dp), RoundedCornerShape(10.dp))
         Spacer(Modifier.width(13.dp))
@@ -328,6 +331,26 @@ private fun AddToPlaylistSheet(songs: List<Song>, onDismiss: () -> Unit) {
     val actions = LocalActions.current
     val playlists by app.playlists.playlists.collectAsState()
     val selected = remember { mutableStateListOf<Long>() }
+    var dupes by remember { mutableStateOf<Pair<List<Long>, List<Song>>?>(null) }
+    dupes?.let { (ids, d) ->
+        AlertDialog(
+            onDismissRequest = { dupes = null; onDismiss() },
+            title = { Text("Duplicate songs") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Text("The following songs are already in the playlist:")
+                    Spacer(Modifier.height(8.dp))
+                    d.forEach { Text("• ${it.title}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                }
+            },
+            confirmButton = { TextButton(onClick = {
+                app.scope.launch { ids.forEach { id -> app.playlists.add(id, d, allowDuplicates = true) }; actions.toast(if (ids.size == 1) "Added to playlist" else "Added to ${ids.size} playlists") }
+                dupes = null; onDismiss()
+            }) { Text("Add anyway") } },
+            dismissButton = { TextButton(onClick = { dupes = null; onDismiss() }) { Text("Cancel") } },
+        )
+        return
+    }
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
         Column(Modifier.navigationBarsPadding().padding(bottom = 13.dp)) {
             Text("Add to playlist", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(horizontal = 20.dp))
@@ -341,7 +364,7 @@ private fun AddToPlaylistSheet(songs: List<Song>, onDismiss: () -> Unit) {
                         Modifier.fillMaxWidth().clickable { if (pl.id in selected) selected.remove(pl.id) else selected.add(pl.id) }.padding(horizontal = 17.dp, vertical = 7.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Artwork(pl.songs.firstOrNull()?.artUri, Modifier.size(40.dp), icon = Icons.AutoMirrored.Filled.QueueMusic)
+                        Artwork(pl.artUri, Modifier.size(40.dp), icon = Icons.AutoMirrored.Filled.QueueMusic)
                         Spacer(Modifier.width(13.dp))
                         Column(Modifier.weight(1f)) {
                             Text(pl.name, style = MaterialTheme.typography.titleMedium)
@@ -357,10 +380,9 @@ private fun AddToPlaylistSheet(songs: List<Song>, onDismiss: () -> Unit) {
                 TextButton(enabled = selected.isNotEmpty(), onClick = {
                     val ids = selected.toList()
                     app.scope.launch {
-                        val dupes = ids.flatMap { app.playlists.add(it, songs) }.distinctBy { it.id }
-                        actions.toast(if (dupes.isNotEmpty() && dupes.size == songs.size) "Already added" else "Added to ${ids.size} playlists")
+                        val skipped = ids.flatMap { app.playlists.add(it, songs) }.distinctBy { it.id }
+                        if (skipped.isEmpty()) { actions.toast(if (ids.size == 1) "Added to playlist" else "Added to ${ids.size} playlists"); onDismiss() } else dupes = ids to skipped
                     }
-                    onDismiss()
                 }) { Text("Add") }
             }
         }
@@ -387,30 +409,128 @@ fun NameDialog(title: String, initial: String, confirm: String, onDismiss: () ->
 }
 
 @Composable
-private fun DetailsDialog(song: Song, onDismiss: () -> Unit) {
-    val rows = listOf(
-        "Title" to song.title, "Artist" to song.artist, "Album" to song.album, "Album artist" to song.albumArtist,
-        "Composer" to song.composer, "Genre" to song.genre, "Year" to (if (song.year > 0) "${song.year}" else ""),
-        "Track number" to (if (song.trackNumber > 0) "${song.trackNumber}" else ""), "Disc number" to "${song.discNumber}",
-        "Length" to formatDuration(song.duration), "Format" to song.mimeType.substringAfter('/').uppercase(),
-        "Bitrate" to (if (song.bitrate > 0) "${song.bitrate / 1000} kb/s" else ""), "Size" to "%.2f MB".format(song.size / 1048576.0),
-        "File name" to song.fileName, "File path" to song.path,
-        "Date added" to DateFormat.getDateTimeInstance().format(Date(song.dateAdded)),
-        "Last modified" to DateFormat.getDateTimeInstance().format(Date(song.dateModified)),
-    ).filter { it.second.isNotBlank() }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Song details") },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
-                rows.forEach { (k, v) ->
-                    Text(k, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-                    Text(v, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(bottom = 8.dp))
+private fun DetailsDialog(song: Song, onDismiss: () -> Unit) = SongDetailsSheet(song, onDismiss)
+
+private data class AudioInfo(val sampleRate: Int, val bits: Int, val channels: Int)
+private data class ArtInfo(val width: Int, val height: Int, val format: String, val bytes: Int)
+
+/** Song details: header, format tiles, then FILE, ARTWORK and TAGS cards with monospaced values. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SongDetailsSheet(song: Song, onDismiss: () -> Unit) {
+    val ctx = LocalContext.current
+    var audio by remember { mutableStateOf<AudioInfo?>(null) }
+    var art by remember { mutableStateOf<ArtInfo?>(null) }
+    LaunchedEffect(song.id) {
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            audio = runCatching {
+                val mmr = android.media.MediaMetadataRetriever()
+                var rate = 0; var bits = 0; var ch = 0
+                try {
+                    mmr.setDataSource(ctx, song.uri)
+                    if (android.os.Build.VERSION.SDK_INT >= 31) {
+                        rate = mmr.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_SAMPLERATE)?.toIntOrNull() ?: 0
+                        bits = mmr.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_BITS_PER_SAMPLE)?.toIntOrNull() ?: 0
+                    }
+                } finally { mmr.release() }
+                val ex = android.media.MediaExtractor()
+                try {
+                    ex.setDataSource(ctx, song.uri, null)
+                    (0 until ex.trackCount).map { ex.getTrackFormat(it) }.firstOrNull { it.getString(android.media.MediaFormat.KEY_MIME)?.startsWith("audio/") == true }?.let { f ->
+                        if (rate == 0 && f.containsKey(android.media.MediaFormat.KEY_SAMPLE_RATE)) rate = f.getInteger(android.media.MediaFormat.KEY_SAMPLE_RATE)
+                        if (f.containsKey(android.media.MediaFormat.KEY_CHANNEL_COUNT)) ch = f.getInteger(android.media.MediaFormat.KEY_CHANNEL_COUNT)
+                        if (bits == 0 && f.containsKey("bits-per-sample")) bits = f.getInteger("bits-per-sample")
+                    }
+                } finally { ex.release() }
+                AudioInfo(rate, bits, ch)
+            }.getOrNull()
+            art = runCatching {
+                val bytes = ctx.contentResolver.openInputStream(song.artUri)!!.use { it.readBytes() }
+                val o = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, o)
+                val fmt = when { bytes.size > 3 && bytes[0] == 0x89.toByte() -> "PNG"; bytes.size > 3 && bytes[0] == 'R'.code.toByte() -> "WEBP"; else -> "JPEG" }
+                if (o.outWidth > 0) ArtInfo(o.outWidth, o.outHeight, fmt, bytes.size) else null
+            }.getOrNull()
+        }
+    }
+    val dateFmt = remember { java.text.SimpleDateFormat("MMM d, yyyy, HH:mm", java.util.Locale.getDefault()) }
+    fun size(b: Long) = if (b >= 1048576) "%.1f MB".format(b / 1048576.0) else "%.1f KB".format(b / 1024.0)
+    val format = song.fileName.substringAfterLast('.', "").uppercase().ifBlank { song.mimeType.substringAfter('/').uppercase() }
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
+        Column(Modifier.verticalScroll(rememberScrollState()).navigationBarsPadding().padding(horizontal = 19.dp).padding(bottom = 20.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Artwork(song.artUri, Modifier.size(72.dp), RoundedCornerShape(14.dp))
+                Spacer(Modifier.width(14.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(song.title, style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(song.artist, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
                 }
             }
-        },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("OK") } },
-    )
+            Row(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                val a = audio
+                InfoTile("Format", format, Modifier.weight(1f), highlight = true)
+                InfoTile("Sample rate", if (a != null && a.sampleRate > 0) "${a.sampleRate / 1000} kHz" else "—", Modifier.weight(1f))
+                InfoTile("Depth", if (a != null && a.bits > 0) "${a.bits} bit" else "—", Modifier.weight(1f))
+                InfoTile("Channels", when (a?.channels) { null, 0 -> "—"; 1 -> "1 ch\nMono"; 2 -> "2 ch\nStereo"; else -> "${a.channels} ch" }, Modifier.weight(1f))
+            }
+            DetailCard("FILE") {
+                DetailField("File name", song.fileName)
+                DetailField("File path", song.path)
+                DetailPair("Size" to size(song.size), "Bitrate" to if (song.bitrate > 0) "${song.bitrate / 1000} kb/s" else "—")
+                DetailPair("Length" to formatDuration(song.duration), "Sampling rate" to (audio?.sampleRate?.takeIf { it > 0 }?.let { "$it Hz" } ?: "—"))
+                DetailPair("Date added" to dateFmt.format(Date(song.dateAdded)), "Last modified" to dateFmt.format(Date(song.dateModified)))
+            }
+            art?.let { a ->
+                DetailCard("ARTWORK") {
+                    Row(Modifier.fillMaxWidth()) {
+                        Box(Modifier.weight(1f)) { DetailField("Dimensions", "${a.width} × ${a.height}") }
+                        Box(Modifier.weight(1f)) { DetailField("Format", a.format) }
+                        Box(Modifier.weight(1f)) { DetailField("Size", size(a.bytes.toLong())) }
+                    }
+                }
+            }
+            DetailCard("TAGS") {
+                DetailPair("Album" to song.album, "Artist" to song.artist)
+                DetailPair("Album artist" to song.albumArtist.ifBlank { "Unknown" }, "Genre" to song.genre.ifBlank { "Unknown Genre" })
+                DetailPair("Composer" to song.composer.ifBlank { "Unknown Composer" }, "Year" to if (song.year > 0) "${song.year}" else "—")
+                DetailPair("Track" to if (song.trackNumber > 0) "${song.trackNumber}" else "—", "Disc" to "${song.discNumber}")
+            }
+        }
+    }
+}
+
+@Composable
+private fun InfoTile(label: String, value: String, modifier: Modifier, highlight: Boolean = false) {
+    Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh, modifier = modifier) {
+        Column(Modifier.padding(horizontal = 10.dp, vertical = 12.dp)) {
+            Text(label.uppercase(), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+            Text(value, fontFamily = MonoFamily, style = MaterialTheme.typography.titleMedium, color = if (highlight) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface, modifier = Modifier.padding(top = 4.dp))
+        }
+    }
+}
+
+@Composable
+private fun DetailCard(title: String, content: @Composable ColumnScope.() -> Unit) {
+    Text(title, fontFamily = MonoFamily, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.tertiary, modifier = Modifier.padding(top = 20.dp, bottom = 8.dp, start = 4.dp))
+    Surface(shape = RoundedCornerShape(22.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh, modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
+    }
+}
+
+@Composable
+private fun DetailField(label: String, value: String) {
+    Column {
+        Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(value, fontFamily = MonoFamily, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 2.dp))
+    }
+}
+
+@Composable
+private fun DetailPair(a: Pair<String, String>, b: Pair<String, String>) {
+    Row(Modifier.fillMaxWidth()) {
+        Box(Modifier.weight(1f)) { DetailField(a.first, a.second) }
+        Box(Modifier.weight(1f)) { DetailField(b.first, b.second) }
+    }
 }
 
 @Suppress("unused")

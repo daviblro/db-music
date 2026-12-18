@@ -20,6 +20,7 @@ import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.outlined.BarChart
 import androidx.compose.material.icons.outlined.DocumentScanner
 import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.LibraryMusic
 import androidx.compose.material.icons.outlined.MonitorHeart
 import androidx.compose.material.icons.outlined.Settings
@@ -97,6 +98,7 @@ fun AppDrawer(onClose: () -> Unit) {
                 app.repository.scanMedia { n -> actions.toast("Scanned $n files") }
             }
             DrawerRow(Icons.Outlined.Settings, "Settings", selected = route == Routes.SETTINGS) { go(Routes.SETTINGS) }
+            DrawerRow(Icons.Outlined.Info, "About", selected = route == Routes.ABOUT) { go(Routes.ABOUT) }
             Spacer(Modifier.height(13.dp))
         }
     }

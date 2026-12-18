@@ -117,5 +117,7 @@ Measurements were taken from UI-automator dumps of both apps on the same emulato
 * Oto's decoder also covers Opus and FLAC; here those use Android's own decoders. DSD is converted to PCM (no DoP).
 * Visual identity is this app's own: icons, widget artwork, launcher icon and font
   (Google Sans instead of the proprietary Product Sans) are not copied from Oto.
+* Compared screen by screen with Oto premium. AutoEq's Bass+, Treble+ and V-shape targets are this app's own
+  shelf filters, since Oto's target curves are not published; the What's new dialog shows this app's changelog.
 * Cast was verified up to device discovery on the emulator (no Cast device was available on
   that network); streaming to a real speaker or TV has not been tested.

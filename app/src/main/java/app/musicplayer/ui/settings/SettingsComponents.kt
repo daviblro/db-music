@@ -28,6 +28,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material3.DropdownMenu
@@ -138,17 +140,54 @@ fun ClickRow(title: String, summary: String? = null, value: String? = null, drop
     }
 }
 
-/** Row whose value is picked from a dropdown. */
+/** Row whose value is picked from a bottom sheet of option cards. */
 @Composable
-fun <T> ChoiceRow(title: String, summary: String?, options: List<Pair<T, String>>, selected: T, onSelect: (T) -> Unit) {
+fun <T> ChoiceRow(title: String, summary: String?, options: List<Pair<T, String>>, selected: T, descriptions: Map<T, String> = emptyMap(), onSelect: (T) -> Unit) {
     var open by remember { mutableStateOf(false) }
-    Box {
-        ClickRow(title, summary, options.firstOrNull { it.first == selected }?.second, dropdown = true) { open = true }
-        DropdownMenu(open, { open = false }, modifier = Modifier.padding(horizontal = 3.dp)) {
-            options.forEach { (v, l) -> DropdownMenuItem(text = { Text(l, fontWeight = if (v == selected) FontWeight.Bold else null) }, onClick = { onSelect(v); open = false }) }
+    ClickRow(title, summary, options.firstOrNull { it.first == selected }?.second, dropdown = true) { open = true }
+    if (open) OptionSheet(title, null, options, selected, descriptions, onDismiss = { open = false }) { onSelect(it); open = false }
+}
+
+/** Bottom sheet: optional eyebrow, big title, extra header content, then full-width option cards (selected one filled). */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+fun <T> OptionSheet(
+    title: String,
+    eyebrow: String?,
+    options: List<Pair<T, String>>,
+    selected: T?,
+    descriptions: Map<T, String> = emptyMap(),
+    onDismiss: () -> Unit,
+    header: @Composable ColumnScope.() -> Unit = {},
+    onSelect: (T) -> Unit,
+) {
+    androidx.compose.material3.ModalBottomSheet(onDismissRequest = onDismiss, sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 24.dp).androidx_verticalScroll()) {
+            if (eyebrow != null) Text(eyebrow.uppercase(), fontFamily = MonoFamily, fontSize = 13.sp, letterSpacing = 2.sp, color = MaterialTheme.colorScheme.tertiary)
+            Text(title, style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold), modifier = Modifier.padding(top = 4.dp, bottom = 14.dp))
+            header()
+            options.forEach { (v, l) ->
+                val sel = v == selected
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = if (sel) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).clip(RoundedCornerShape(20.dp)).clickable { onSelect(v) },
+                ) {
+                    Row(Modifier.padding(horizontal = 18.dp, vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(l, style = RowTitle, color = if (sel) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface)
+                            descriptions[v]?.let { Text(it, style = RowSummary, color = if (sel) MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f) else MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 3.dp)) }
+                        }
+                        if (sel) Icon(Icons.Default.Check, null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
+                    }
+                }
+            }
         }
     }
 }
+
+@Composable
+private fun Modifier.androidx_verticalScroll(): Modifier = this.then(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState()))
 
 @Composable
 fun <T> SegmentRow(title: String, summary: String?, options: List<Pair<T, String>>, selected: T, onSelect: (T) -> Unit) {

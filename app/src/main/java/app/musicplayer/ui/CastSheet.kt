@@ -1,5 +1,6 @@
 package app.musicplayer.ui
 
+import androidx.compose.material.icons.filled.Headphones
 import android.content.Intent
 import android.provider.Settings
 import androidx.compose.foundation.clickable
@@ -103,7 +104,7 @@ fun CastSheet(onDismiss: () -> Unit) {
                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold, letterSpacing = 1.sp),
                 color = MaterialTheme.colorScheme.tertiary,
             )
-            Text(selected?.name ?: "Play on…", fontSize = 28.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 4.dp, bottom = 16.dp))
+            Text(selected?.name ?: "Cast audio", fontSize = 28.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 4.dp, bottom = 16.dp))
 
             when {
                 !castReady -> Notice(Icons.Default.Cast, "Casting isn't available", "This device is missing Google Play services, which Cast needs.")
@@ -113,7 +114,8 @@ fun CastSheet(onDismiss: () -> Unit) {
                     Button(onClick = { ctx.startActivity(Intent(Settings.ACTION_WIFI_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); tick++ }, modifier = Modifier.fillMaxWidth()) { Text("Wi‑Fi settings") }
                 }
                 else -> {
-                    DeviceRow(Icons.Default.PhoneAndroid, "This phone", if (selected == null) "Playing here" else null, selected == null) {
+                    val headphones = remember(tick) { hasHeadphones(ctx) }
+                    DeviceRow(if (headphones) Icons.Default.Headphones else Icons.Default.PhoneAndroid, if (headphones) "Headphones" else "Phone speaker", if (selected == null) "Playing here" else null, selected == null) {
                         router.unselect(MediaRouter.UNSELECT_REASON_STOPPED); tick++
                     }
                     routes.forEach { route ->
@@ -181,4 +183,16 @@ private fun Notice(icon: ImageVector, title: String, body: String) {
             }
         }
     }
+}
+
+
+/** True when a wired, USB or Bluetooth headset is connected, so local playback goes there instead of the speaker. */
+private fun hasHeadphones(ctx: android.content.Context): Boolean {
+    val am = ctx.getSystemService(android.media.AudioManager::class.java) ?: return false
+    val types = setOf(
+        android.media.AudioDeviceInfo.TYPE_WIRED_HEADPHONES, android.media.AudioDeviceInfo.TYPE_WIRED_HEADSET,
+        android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, android.media.AudioDeviceInfo.TYPE_USB_HEADSET,
+        android.media.AudioDeviceInfo.TYPE_BLE_HEADSET,
+    )
+    return am.getDevices(android.media.AudioManager.GET_DEVICES_OUTPUTS).any { it.type in types }
 }

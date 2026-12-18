@@ -62,7 +62,10 @@ data class Folder(val path: String, val songs: List<Song>) {
     val name: String get() = path.substringAfterLast('/')
 }
 
-data class Playlist(val id: Long, val name: String, val songs: List<Song>, val created: Long)
+data class Playlist(val id: Long, val name: String, val songs: List<Song>, val created: Long) {
+    /** Artwork the user chose, else the first song's. */
+    val artUri: Any? get() = CoverStore.customUri("playlist:$id") ?: songs.firstOrNull()?.artUri
+}
 
 fun albumArtUri(albumId: Long): Uri =
     CoverStore.uri(albumId) ?: ContentUris.withAppendedId(Uri.parse("content://media/external/audio/albumart"), albumId)
@@ -70,7 +73,14 @@ fun albumArtUri(albumId: Long): Uri =
 enum class SortKey(val label: String) {
     NAME("NAME"), ARTIST("ARTIST"), ALBUM("ALBUM"), YEAR("YEAR"),
     DURATION("DURATION"), DATE_ADDED("DATE ADDED"), DATE_MODIFIED("DATE MODIFIED"),
-    SONG_COUNT("SONG COUNT"), ALBUM_COUNT("ALBUM COUNT"), TRACK("TRACK")
+    SONG_COUNT("SONG COUNT"), ALBUM_COUNT("ALBUM COUNT"), TRACK("TRACK"),
+    ALBUM_ARTIST("ALBUM ARTIST"), GENRE("GENRE"), COMPOSER("COMPOSER");
+
+    /** "Date Added", "Album artist" ... as shown in the sort sheet. */
+    val title: String get() = when (this) {
+        DATE_ADDED -> "Date Added"; DATE_MODIFIED -> "Date modified"; TRACK -> "Track number"
+        else -> label.lowercase().replaceFirstChar { it.uppercase() }
+    }
 }
 
 data class SortOrder(val key: SortKey = SortKey.NAME, val ascending: Boolean = true) {
@@ -89,6 +99,9 @@ fun List<Song>.sortedSongs(o: SortOrder): List<Song> {
     val c: Comparator<Song> = when (o.key) {
         SortKey.ARTIST -> compareBy(String.CASE_INSENSITIVE_ORDER) { it.artist }
         SortKey.ALBUM -> compareBy(String.CASE_INSENSITIVE_ORDER) { it.album }
+        SortKey.ALBUM_ARTIST -> compareBy(String.CASE_INSENSITIVE_ORDER) { it.albumArtist }
+        SortKey.GENRE -> compareBy(String.CASE_INSENSITIVE_ORDER) { it.genre }
+        SortKey.COMPOSER -> compareBy(String.CASE_INSENSITIVE_ORDER) { it.composer }
         SortKey.YEAR -> compareBy { it.year }
         SortKey.DURATION -> compareBy { it.duration }
         SortKey.DATE_ADDED -> compareBy { it.dateAdded }

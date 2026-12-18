@@ -12,11 +12,32 @@ import java.util.concurrent.ConcurrentHashMap
 object CoverStore {
     private val covers = ConcurrentHashMap<Long, File>()
     private lateinit var dir: File
+    private lateinit var customDir: File
+    private val custom = ConcurrentHashMap<String, File>()
+    /** Bumped on every custom artwork change so the UI can recompose. */
+    val version = kotlinx.coroutines.flow.MutableStateFlow(0)
 
     fun init(context: Context) {
         dir = File(context.filesDir, "covers").apply { mkdirs() }
         dir.listFiles()?.forEach { f -> f.name.substringBefore('_').toLongOrNull()?.let { id -> covers[id] = f } }
+        customDir = File(context.filesDir, "custom_art").apply { mkdirs() }
+        customDir.listFiles()?.forEach { f -> runCatching { custom[decode(f.name.substringBefore('_'))] = f } }
     }
+
+    private fun encode(key: String) = key.toByteArray().joinToString("") { "%02x".format(it) }
+    private fun decode(hex: String) = String(hex.chunked(2).map { it.toInt(16).toByte() }.toByteArray())
+
+    /** Artwork the user chose for an artist ("artist:Name") or a playlist ("playlist:12"). */
+    fun customUri(key: String): Uri? = custom[key]?.let { Uri.fromFile(it) }
+
+    fun setCustom(key: String, bytes: ByteArray) {
+        val f = File(customDir, "${encode(key)}_${System.currentTimeMillis()}.jpg")
+        f.writeBytes(bytes)
+        custom.put(key, f)?.delete()
+        version.value++
+    }
+
+    fun removeCustom(key: String) { custom.remove(key)?.delete(); version.value++ }
 
     fun uri(albumId: Long): Uri? = covers[albumId]?.let { Uri.fromFile(it) }
 

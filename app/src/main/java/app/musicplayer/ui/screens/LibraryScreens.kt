@@ -1,5 +1,6 @@
 package app.musicplayer.ui.screens
 
+import app.musicplayer.ui.player.QueueList
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -93,6 +94,7 @@ import app.musicplayer.ui.components.EmptyState
 import app.musicplayer.ui.components.RoundIconButton
 import app.musicplayer.ui.components.SongRow
 import app.musicplayer.ui.components.SortBar
+import app.musicplayer.ui.settings.SwitchRow
 import kotlinx.coroutines.launch
 
 @Composable
@@ -104,8 +106,11 @@ fun AlbumsScreen() {
     if (lib.loaded && albums.isEmpty()) { EmptyState(Icons.Default.Album, "No albums found"); return }
     LazyVerticalGrid(GridCells.Fixed(if (s.albumsGrid) 2 else 1), Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item(span = { GridItemSpan(maxLineSpan) }) {
-            SortBar(s.albumSort, listOf(SortKey.NAME, SortKey.ARTIST, SortKey.YEAR, SortKey.SONG_COUNT, SortKey.DATE_ADDED, SortKey.DURATION), app.settings::setAlbumSort,
-                onShuffle = { app.player.shuffle(albums.flatMap { it.songs }) }, grid = s.albumsGrid, onGrid = app.settings::setAlbumsGrid, bottomPadding = 0.dp)
+            SortBar(s.albumSort, listOf(SortKey.NAME, SortKey.ARTIST, SortKey.YEAR, SortKey.SONG_COUNT, SortKey.DATE_ADDED), app.settings::setAlbumSort,
+                onShuffle = { app.player.shuffle(albums.flatMap { it.songs }) }, grid = s.albumsGrid, onGrid = app.settings::setAlbumsGrid, bottomPadding = 0.dp,
+                eyebrow = "Albums", sheetHeader = {
+                    SwitchRow("Include Singles", "Show one-off tracks alongside album songs", s.includeSingles, onChange = app.settings::setIncludeSingles)
+                })
         }
         items(albums, key = { it.id }) { if (s.albumsGrid) AlbumGridItem(it) else AlbumListItem(it) }
     }
@@ -120,10 +125,10 @@ fun SongsScreen() {
     if (lib.loaded && songs.isEmpty()) { EmptyState(Icons.Default.MusicNote, "No songs present"); return }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 13.dp)) {
         item {
-            SortBar(s.songSort, listOf(SortKey.NAME, SortKey.ARTIST, SortKey.ALBUM, SortKey.YEAR, SortKey.DURATION, SortKey.DATE_ADDED, SortKey.DATE_MODIFIED), app.settings::setSongSort,
-                onShuffle = { app.player.shuffle(songs) })
+            SortBar(s.songSort, listOf(SortKey.NAME, SortKey.ALBUM, SortKey.ARTIST, SortKey.ALBUM_ARTIST, SortKey.GENRE, SortKey.TRACK, SortKey.DURATION, SortKey.YEAR, SortKey.COMPOSER, SortKey.DATE_MODIFIED, SortKey.DATE_ADDED), app.settings::setSongSort,
+                onShuffle = { app.player.shuffle(songs) }, eyebrow = "Songs")
         }
-        itemsIndexed(songs, key = { _, it -> it.id }) { i, song -> SongRow(song, onClick = { app.player.play(songs, i) }) }
+        itemsIndexed(songs, key = { _, it -> it.id }) { i, song -> SongRow(song, pool = songs, onClick = { app.player.play(songs, i) }) }
     }
 }
 
@@ -136,44 +141,12 @@ fun ArtistsScreen() {
     if (lib.loaded && artists.isEmpty()) { EmptyState(Icons.Default.Groups, "No artists found"); return }
     LazyVerticalGrid(GridCells.Fixed(if (s.artistsGrid) 2 else 1), Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item(span = { GridItemSpan(maxLineSpan) }) {
-            SortBar(s.artistSort, listOf(SortKey.NAME, SortKey.SONG_COUNT, SortKey.ALBUM_COUNT), app.settings::setArtistSort, grid = s.artistsGrid, onGrid = app.settings::setArtistsGrid, bottomPadding = 0.dp)
+            SortBar(s.artistSort, listOf(SortKey.NAME, SortKey.SONG_COUNT, SortKey.ALBUM_COUNT), app.settings::setArtistSort, grid = s.artistsGrid, onGrid = app.settings::setArtistsGrid, bottomPadding = 0.dp,
+                eyebrow = "Artists", sheetHeader = {
+                    SwitchRow("Show Album-Artist", "Group by album-artist tag instead of track artist", s.showAlbumArtist, onChange = app.settings::setShowAlbumArtist)
+                })
         }
         items(artists, key = { it.name }) { if (s.artistsGrid) ArtistGridItem(it) else ArtistListItem(it) }
-    }
-}
-
-@Composable
-fun PlaylistsScreen() {
-    val app = App.instance
-    val actions = LocalActions.current
-    val playlists by app.playlists.playlists.collectAsState()
-    val lib by app.repository.library.collectAsState()
-    val scope = rememberCoroutineScope()
-    var fabMenu by remember { mutableStateOf(false) }
-    val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) scope.launch {
-            actions.toast("Importing songs...")
-            val r = app.playlists.importM3u(uri, lib)
-            actions.toast(if (r == null) "Error: invalid" else if (r.second > 0) "Missing songs: ${r.second}" else "Songs added successfully")
-        }
-    }
-    Box(Modifier.fillMaxSize()) {
-        if (playlists.isEmpty()) {
-            EmptyState(Icons.AutoMirrored.Filled.PlaylistAdd, "No playlists found", "You can either create a new playlist or import a playlist by clicking on the '+' button")
-        } else LazyVerticalGrid(GridCells.Fixed(2), Modifier.fillMaxSize(), contentPadding = PaddingValues(8.dp)) {
-            items(playlists, key = { it.id }) { pl ->
-                PlaylistTile(pl.name, pl.songs.firstOrNull()?.artUri, subtitle = "${pl.songs.size} ${if (pl.songs.size == 1) "Song" else "Songs"}") { actions.navigate(Routes.playlist(pl.id)) }
-            }
-        }
-        Box(Modifier.align(Alignment.BottomEnd).padding(20.dp)) {
-            FloatingActionButton(onClick = { fabMenu = true }, containerColor = MaterialTheme.colorScheme.primaryContainer, shape = RoundedCornerShape(15.dp), modifier = Modifier.size(60.dp)) {
-                Icon(Icons.Default.Add, "Create playlist", Modifier.size(27.dp))
-            }
-            DropdownMenu(fabMenu, { fabMenu = false }) {
-                DropdownMenuItem(text = { Text("Create new playlist") }, leadingIcon = { Icon(Icons.AutoMirrored.Filled.PlaylistAdd, null) }, onClick = { fabMenu = false; actions.createPlaylistWith = emptyList() })
-                DropdownMenuItem(text = { Text("Import playlist(.m3u file)") }, leadingIcon = { Icon(Icons.Outlined.FileOpen, null) }, onClick = { fabMenu = false; importer.launch(arrayOf("audio/x-mpegurl", "audio/mpegurl", "application/vnd.apple.mpegurl", "*/*")) })
-            }
-        }
     }
 }
 
@@ -286,7 +259,7 @@ private fun FileExplorer(start: String?) {
                     IconButton(onClick = { folderMenu = dir }) { Icon(Icons.Default.MoreVert, "More options", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
                 }
             }
-            itemsIndexed(songs, key = { _, it -> it.id }) { i, s -> SongRow(s, onClick = { app.player.play(songs, i) }) }
+            itemsIndexed(songs, key = { _, it -> it.id }) { i, s -> SongRow(s, pool = songs, onClick = { app.player.play(songs, i) }) }
             if (children.isEmpty() && songs.isEmpty()) item { EmptyState(Icons.Default.Folder, "No content here") }
         }
     }
@@ -371,7 +344,7 @@ fun SongListBody(title: String, subtitle: String, songs: List<Song>, emptyText: 
         if (songs.isEmpty()) { EmptyState(Icons.AutoMirrored.Filled.QueueMusic, emptyText); return@Column }
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 13.dp)) {
             item { PlayShuffleRow(songs) }
-            itemsIndexed(songs, key = { i, it -> "$i-${it.id}" }) { i, s -> SongRow(s, onClick = { app.player.play(songs, i) }) }
+            itemsIndexed(songs, key = { i, it -> "$i-${it.id}" }) { i, s -> SongRow(s, pool = songs, onClick = { app.player.play(songs, i) }) }
         }
     }
 }
@@ -417,4 +390,16 @@ fun SimpleTopBar(title: String, subtitle: String? = null, actionsContent: @Compo
         modifier = Modifier.statusBarsPadding().padding(top = 0.dp),
         windowInsets = androidx.compose.foundation.layout.WindowInsets(0),
     )
+}
+
+/** "Queue" bottom tab: the playing queue as a full page. */
+@Composable
+fun QueueTabScreen() {
+    val app = App.instance
+    val ps by app.player.state.collectAsState()
+    if (ps.queue.isEmpty()) { EmptyState(Icons.AutoMirrored.Filled.QueueMusic, "Nothing in the queue", "Play something and the queue shows up here."); return }
+    Column(Modifier.fillMaxSize()) {
+        Text("Up next", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(start = 19.dp, top = 12.dp, bottom = 8.dp))
+        QueueList(Modifier.fillMaxSize())
+    }
 }

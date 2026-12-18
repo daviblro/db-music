@@ -1,5 +1,7 @@
 package app.musicplayer.ui.screens
 
+import app.musicplayer.data.db.PlayEvent
+import app.musicplayer.ui.theme.MonoFamily
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -86,7 +88,15 @@ fun HomeScreen() {
         return
     }
 
-    val mixes = remember(lib, events.size) { Insights.mixes(events, lib).also { MixHolder.mixes = it } }
+    val mixes = remember(lib, events.size) { Insights.mixes(events, lib) }
+    val dailyMixes = remember(lib, events.size) { Insights.dailyMixes(events, lib) }
+    remember(mixes, dailyMixes) { MixHolder.mixes = mixes + dailyMixes; 0 }
+    val hiddenGems = remember(lib, events.size) { Insights.hiddenGems(events, lib) }
+    val onRepeat = remember(lib, events.size) { Insights.onRepeat(events, lib) }
+    val trending = remember(lib, events.size) { Insights.trendingUp(events, lib) }
+    val favIds by app.db.dao().favoriteIds().collectAsState(initial = emptyList())
+    val favSet by app.player.favorites.collectAsState()
+    val favorites = remember(lib, favIds, favSet) { favIds.filter { it in favSet }.mapNotNull { lib.byId[it] }.reversed().take(20) }
     val recentlyAdded = remember(lib, settings.lastAddedIntervalDays) {
         val cutoff = System.currentTimeMillis() - settings.lastAddedIntervalDays * 86_400_000L
         lib.songs.filter { it.dateAdded >= cutoff }.sortedByDescending { it.dateAdded }.ifEmpty { lib.songs.sortedByDescending { it.dateAdded } }.take(20)
@@ -107,6 +117,29 @@ fun HomeScreen() {
                         items(mixes, key = { it.id }) { m -> MixCard(m) { actions.navigate(Routes.list("mix:${m.id}")) } }
                     }
                 }
+                HomeRow.DAILY_MIXES -> if (dailyMixes.isNotEmpty()) item(key = "daily_mixes") {
+                    SectionHeader("Daily mixes")
+                    LazyRow(contentPadding = PaddingValues(horizontal = 19.dp), horizontalArrangement = Arrangement.spacedBy(16.dp), modifier = Modifier.padding(bottom = 4.dp)) {
+                        items(dailyMixes, key = { it.id }) { m -> MixCard(m) { actions.navigate(Routes.list("mix:${m.id}")) } }
+                    }
+                }
+                HomeRow.HIDDEN_GEMS -> if (hiddenGems.isNotEmpty()) item(key = "hidden_gems") {
+                    SectionHeader("Hidden gems")
+                    SongChipGrid(hiddenGems)
+                }
+                HomeRow.ON_REPEAT -> if (onRepeat.isNotEmpty()) item(key = "on_repeat") {
+                    SectionHeader("On repeat")
+                    SongChipGrid(onRepeat)
+                }
+                HomeRow.TRENDING -> if (trending.isNotEmpty()) item(key = "trending") {
+                    SectionHeader("Trending up")
+                    SongChipGrid(trending)
+                }
+                HomeRow.FAVORITES -> if (favorites.isNotEmpty()) item(key = "favorites") {
+                    SectionHeader("Favorites", onSeeAll = { actions.navigate(Routes.list(ListKind.FAVORITES)) })
+                    SongChipGrid(favorites)
+                }
+                HomeRow.STATS -> if (events.isNotEmpty()) item(key = "stats") { StatsCard(events) { actions.navigate(Routes.STATS) } }
                 HomeRow.PINNED -> if (pinned.isNotEmpty()) item(key = "pinned") {
                     SectionHeader("Pinned")
                     LazyRow(contentPadding = PaddingValues(horizontal = 19.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -115,7 +148,7 @@ fun HomeScreen() {
                                 "album" -> lib.album(p.key.toLong())?.let { AlbumGridItem(it, Modifier.width(142.dp)) }
                                 "artist" -> lib.artist(p.key)?.let { ArtistGridItem(it, Modifier.width(125.dp)) }
                                 "playlist" -> playlists.firstOrNull { it.id == p.key.toLong() }?.let { pl ->
-                                    PlaylistTile(pl.name, pl.songs.firstOrNull()?.artUri, Modifier.width(142.dp)) { actions.navigate(Routes.playlist(pl.id)) }
+                                    PlaylistTile(pl.name, pl.artUri, Modifier.width(142.dp)) { actions.navigate(Routes.playlist(pl.id)) }
                                 }
                                 "folder" -> lib.folders.filter { it.path.trimEnd('/') == p.key || it.path.startsWith(p.key + "/") }.flatMap { it.songs }.takeIf { it.isNotEmpty() }?.let { fs ->
                                     PlaylistTile(p.key.substringAfterLast('/'), fs.first().artUri, Modifier.width(142.dp), "${fs.size} ${if (fs.size == 1) "Song" else "Songs"}") { actions.navigate(Routes.folder(p.key)) }
@@ -159,7 +192,7 @@ fun HomeScreen() {
                     SectionHeader("Your playlists", onSeeAll = { actions.navigate(Routes.PLAYLISTS) })
                     LazyRow(contentPadding = PaddingValues(horizontal = 19.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                         items(playlists, key = { it.id }) { pl ->
-                            PlaylistTile(pl.name, pl.songs.firstOrNull()?.artUri, Modifier.width(142.dp), "${pl.songs.size} Songs") { actions.navigate(Routes.playlist(pl.id)) }
+                            PlaylistTile(pl.name, pl.artUri, Modifier.width(142.dp), "${pl.songs.size} Songs") { actions.navigate(Routes.playlist(pl.id)) }
                         }
                     }
                 }
@@ -223,6 +256,14 @@ private fun MixCard(mix: Mix, onClick: () -> Unit) {
                     }
                     hand(h * 30f, r * 0.5f, 9f); hand(m * 6f, r * 0.78f, 6f)
                 }
+                Mix.Kind.REDISCOVER -> {
+                    // a vinyl record
+                    val vc = Offset(size.width * 0.66f, size.height * 0.34f); val r = size.width * 0.36f
+                    drawCircle(Color(0xFF15151A), r, vc)
+                    for (i in 1..6) drawCircle(Color.White.copy(alpha = 0.07f), r * (0.45f + i * 0.08f), vc, style = Stroke(1.2f))
+                    drawCircle(Color(0xFFE0B36A), r * 0.32f, vc)
+                    drawCircle(Color(0xFF15151A), r * 0.05f, vc)
+                }
                 Mix.Kind.DAILY -> {
                     for (i in 0..3) drawCircle(accent.copy(alpha = 0.35f + i * 0.12f), radius = size.width * (0.3f - i * 0.06f), center = Offset(size.width * (0.6f + i * 0.05f), size.height * (0.32f + i * 0.04f)))
                 }
@@ -276,5 +317,37 @@ fun PlaylistTile(title: String, art: Any?, modifier: Modifier = Modifier, subtit
         Spacer(Modifier.height(7.dp))
         Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+    }
+}
+
+
+/** Home "Listening stats" row: this month's plays, listening time, tracks explored and top track. */
+@Composable
+private fun StatsCard(events: List<PlayEvent>, onClick: () -> Unit) {
+    val lib by App.instance.repository.library.collectAsState()
+    val stats = remember(events.size, lib) { Insights.stats(events, lib, 30) }
+    val top = stats.topSongs.firstOrNull()?.first
+    Surface(onClick = onClick, shape = RoundedCornerShape(26.dp), color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth().padding(horizontal = 19.dp, vertical = 10.dp)) {
+        Column(Modifier.padding(20.dp)) {
+            Text("YOUR LIBRARY", fontFamily = MonoFamily, letterSpacing = 2.sp, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.tertiary)
+            Text("Listening stats", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(top = 4.dp, bottom = 14.dp))
+            Row {
+                val m = stats.totalMs / 60_000
+                listOf("${stats.plays}" to "PLAYS", (if (m >= 60) "${m / 60}h" else "${m}m") to "LISTENED", "${stats.tracks}" to "EXPLORED").forEach { (v, k) ->
+                    Column(Modifier.weight(1f)) {
+                        Text(v, style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold), color = MaterialTheme.colorScheme.primary)
+                        Text(k, fontFamily = MonoFamily, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+            if (top != null) Row(Modifier.padding(top = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Artwork(top.artUri, Modifier.size(44.dp), RoundedCornerShape(10.dp))
+                Spacer(Modifier.width(12.dp))
+                Column {
+                    Text("TOP TRACK", fontFamily = MonoFamily, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(top.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        }
     }
 }

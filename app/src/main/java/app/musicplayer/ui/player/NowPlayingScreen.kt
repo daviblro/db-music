@@ -1,5 +1,6 @@
 package app.musicplayer.ui.player
 
+import app.musicplayer.ui.theme.MonoFamily
 import app.musicplayer.playback.decoder.NativeDecoder
 
 import android.content.Context
@@ -7,6 +8,7 @@ import android.media.AudioManager
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.os.Build
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.basicMarquee
@@ -132,14 +134,8 @@ fun NowPlayingScreen(onCollapse: () -> Unit) {
     ) {
         // background variants
         val art = song?.artUri ?: ps.externalItem?.artworkUri
-        if ((theme == NowPlayingTheme.BLUR || theme == NowPlayingTheme.GRADIENT_BLUR || theme == NowPlayingTheme.EDITORIAL_BLUR) && Build.VERSION.SDK_INT >= 31) {
-            AsyncImage(art, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize().blur(50.dp))
-            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f)))
-        }
-        if (theme == NowPlayingTheme.GRADIENT || theme == NowPlayingTheme.GRADIENT_BLUR) {
-            val c by animateColorAsState(accent ?: bg, label = "accent")
-            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(c.copy(alpha = 0.8f), bg))))
-        }
+        NowPlayingBackground(theme, art, accent, bg)
+        val playColor by animateColorAsState(if ((theme == NowPlayingTheme.MATERIAL_YOU || theme == NowPlayingTheme.COLORED) && accent != null) accent.copy(alpha = 1f) else MaterialTheme.colorScheme.primary, label = "play")
 
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
             // Artwork (312dp square on a 360dp-wide screen), shrinks while paused.
@@ -160,6 +156,18 @@ fun NowPlayingScreen(onCollapse: () -> Unit) {
                 }
             }
             Spacer(Modifier.height(7.dp))
+            if (theme.editorial) {
+                // Editorial: magazine layout, mono eyebrow over a large left-aligned headline.
+                Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp)) {
+                    Text((song?.artist ?: ps.externalItem?.artist?.toString() ?: "").uppercase(), fontFamily = MonoFamily, fontSize = 13.sp, letterSpacing = 2.sp,
+                        color = accent?.copy(alpha = 1f) ?: MaterialTheme.colorScheme.primary, maxLines = 1,
+                        modifier = Modifier.clickable(enabled = song != null) { song?.let { actions.openArtist(it.artist) } })
+                    Text(song?.title ?: ps.externalItem?.title?.toString() ?: "", style = TextStyle(fontFamily = SansFamily, fontWeight = FontWeight.Bold, fontSize = 34.sp, lineHeight = 38.sp),
+                        maxLines = 2, overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = 4.dp).clickable(enabled = song != null) { song?.let { actions.openAlbum(it.albumId) } })
+                    song?.album?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, modifier = Modifier.padding(top = 2.dp)) }
+                }
+            } else {
             Text(song?.title ?: ps.externalItem?.title?.toString() ?: "", style = TextStyle(fontFamily = SansFamily, fontWeight = FontWeight.Medium, fontSize = 22.sp, lineHeight = 28.sp),
                 maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 19.dp).basicMarquee().clickable(enabled = song != null) { song?.let { actions.openAlbum(it.albumId) } })
@@ -167,6 +175,7 @@ fun NowPlayingScreen(onCollapse: () -> Unit) {
             Text(song?.artist ?: ps.externalItem?.artist?.toString() ?: "", style = MaterialTheme.typography.bodyLarge.copy(fontSize = 14.sp, lineHeight = 19.sp, letterSpacing = 0.sp),
                 color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,
                 modifier = Modifier.clickable(enabled = song != null) { song?.let { actions.openArtist(it.artist) } })
+            }
             Spacer(Modifier.height(19.dp))
 
             // Transport: repeat · prev · play/pause · next · shuffle (60dp each)
@@ -179,7 +188,7 @@ fun NowPlayingScreen(onCollapse: () -> Unit) {
                 Spacer(Modifier.width(3.dp))
                 IconButton(onClick = { app.player.previous() }, modifier = Modifier.size(60.dp)) { Icon(Icons.Default.SkipPrevious, "Previous", Modifier.size(28.dp)) }
                 Spacer(Modifier.width(16.dp))
-                Surface(onClick = { app.player.togglePlay() }, shape = CircleShape, color = MaterialTheme.colorScheme.primary, shadowElevation = 4.dp, modifier = Modifier.size(60.dp)) {
+                Surface(onClick = { app.player.togglePlay() }, shape = CircleShape, color = playColor, shadowElevation = 4.dp, modifier = Modifier.size(60.dp)) {
                     Icon(if (ps.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow, "Play/Pause", tint = Color.White, modifier = Modifier.padding(15.dp))
                 }
                 Spacer(Modifier.width(16.dp))
@@ -296,6 +305,8 @@ private fun formatInfo(ctx: Context, song: Song): String {
     val parts = mutableListOf(fmt)
     if (bitrate > 0) parts += "${bitrate / 1000} kb/s"
     if (sampleRate > 0) parts += "%s kHz".format(if (sampleRate % 1000 == 0) "${sampleRate / 1000}" else "%.1f".format(sampleRate / 1000f))
+    val lossless = fmt in setOf("FLAC", "ALAC", "WAV", "AIFF", "AIF", "APE", "WV", "DSF", "DFF")
+    if (lossless && sampleRate > 48_000) parts += "Hi-Res Lossless"
     return parts.joinToString("  ·  ")
 }
 
@@ -349,3 +360,48 @@ private fun LyricsView(song: Song, position: Long, onEdit: () -> Unit) {
 
 @Suppress("unused")
 private val unusedWidth = Modifier.width(0.dp)
+
+
+/** Background for each now-playing theme. Also drawn, scaled down, in the theme picker previews. */
+@Composable
+fun NowPlayingBackground(theme: NowPlayingTheme, art: Any?, accent: Color?, bg: Color, modifier: Modifier = Modifier.fillMaxSize()) {
+    val c by animateColorAsState(accent?.copy(alpha = 1f) ?: bg, label = "npAccent")
+    Box(modifier) {
+        if (theme.blurred) {
+            if (Build.VERSION.SDK_INT >= 31) AsyncImage(art, null, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize().blur(50.dp))
+            else Box(Modifier.matchParentSize().background(c.copy(alpha = 0.6f)))
+            Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = 0.45f)))
+        }
+        when (theme) {
+            NowPlayingTheme.GRADIENT, NowPlayingTheme.GRADIENT_BLUR ->
+                Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(c.copy(alpha = 0.8f), if (theme.blurred) Color.Transparent else bg))))
+            NowPlayingTheme.COLORED ->
+                Box(Modifier.matchParentSize().background(androidx.compose.ui.graphics.lerp(c, Color.Black, 0.45f)))
+            NowPlayingTheme.MATERIAL_YOU ->
+                Box(Modifier.matchParentSize().background(androidx.compose.ui.graphics.lerp(bg, c, 0.22f)))
+            NowPlayingTheme.GLOW -> {
+                val t = androidx.compose.animation.core.rememberInfiniteTransition(label = "glow")
+                val pulse by t.animateFloat(0.75f, 1.1f, androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(3200), androidx.compose.animation.core.RepeatMode.Reverse), label = "pulse")
+                Box(Modifier.matchParentSize().background(Color(0xFF0B0C10)))
+                androidx.compose.foundation.Canvas(Modifier.matchParentSize()) {
+                    val center = androidx.compose.ui.geometry.Offset(size.width / 2, size.height * 0.33f)
+                    drawCircle(Brush.radialGradient(listOf(c.copy(alpha = 0.75f), c.copy(alpha = 0.18f), Color.Transparent), center, size.width * 0.75f * pulse), size.width * 0.75f * pulse, center)
+                }
+            }
+            NowPlayingTheme.SHIMMER -> {
+                val t = androidx.compose.animation.core.rememberInfiniteTransition(label = "shimmer")
+                val shift by t.animateFloat(0f, 1f, androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(6000, easing = androidx.compose.animation.core.LinearEasing), androidx.compose.animation.core.RepeatMode.Reverse), label = "shift")
+                val second = androidx.compose.ui.graphics.lerp(c, Color(0xFFFFFFFF), 0.25f)
+                androidx.compose.foundation.Canvas(Modifier.matchParentSize()) {
+                    drawRect(bg)
+                    val w = size.width; val h = size.height
+                    drawRect(Brush.linearGradient(
+                        listOf(c.copy(alpha = 0.55f), Color.Transparent, second.copy(alpha = 0.35f), Color.Transparent, c.copy(alpha = 0.45f)),
+                        start = androidx.compose.ui.geometry.Offset(-w + 2 * w * shift, 0f), end = androidx.compose.ui.geometry.Offset(w * shift + w, h),
+                    ))
+                }
+            }
+            else -> Unit
+        }
+    }
+}

@@ -91,6 +91,12 @@ class PlaybackService : MediaLibraryService() {
     /** The player the session currently drives: the local ExoPlayer, or the Cast device. */
     private val active: Player get() = session?.player ?: player
     private val musicAttributes = AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build()
+    /** ExoPlayer pauses instead of ducking for speech content, which is how "Lower volume on focal loss" = off is honoured. */
+    private val noDuckAttributes = AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_SPEECH).build()
+    private var duckApplied: Boolean? = null
+    /** ReplayGain volume of the current track (1 = unchanged). */
+    @Volatile private var rgVolume = 1f
+    private var rgKey = ""
 
     private fun renderers() = object : DefaultRenderersFactory(this) {
         override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): AudioSink =
@@ -128,6 +134,7 @@ class PlaybackService : MediaLibraryService() {
                 currentStart = System.currentTimeMillis()
                 listenedMs = 0
                 SleepTimer.onTrackChanged(player)
+                updateReplayGain()
                 if (app.settings.state.value.crossfadeSec > 0) fadeIn()
             }
 
@@ -288,19 +295,39 @@ class PlaybackService : MediaLibraryService() {
         crossfadeJob = scope.launch {
             player.volume = 0.05f
             val steps = 20
-            repeat(steps) { i -> delay(cf / steps); player.volume = (i + 1f) / steps }
+            repeat(steps) { i -> delay(cf / steps); player.volume = (i + 1f) / steps * rgVolume }
         }
     }
 
     private var lastEqKey = ""
+    private fun updateReplayGain() {
+        val s = app.settings.state.value
+        val song = currentId?.let { app.repository.library.value.byId[it] }
+        val key = "${song?.id}|${s.replayGainMode}|${s.replayGainPreamp}|${s.replayGainPreampUntagged}"
+        if (key == rgKey) return
+        rgKey = key
+        if (song == null || s.replayGainMode == 0) { rgVolume = 1f; if (crossfadeJob?.isActive != true) player.volume = 1f; return }
+        scope.launch {
+            val gains = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { ReplayGain.read(this@PlaybackService, song.uri) }
+            if (currentId != song.id) return@launch
+            rgVolume = ReplayGain.volume(gains, s.replayGainMode, s.replayGainPreamp, s.replayGainPreampUntagged)
+            if (crossfadeJob?.isActive != true) player.volume = rgVolume
+        }
+    }
+
     private fun applySettings(s: AppSettings) {
+        if (duckApplied != s.duckOnFocusLoss) {
+            duckApplied = s.duckOnFocusLoss
+            player.setAudioAttributes(if (s.duckOnFocusLoss) musicAttributes else noDuckAttributes, true)
+        }
+        updateReplayGain()
         // "Gapless playback: remove gaps of silence between the tracks"
         player.skipSilenceEnabled = s.gapless
         val pitch = if (s.lockPitch) s.speed else s.pitch
         player.playbackParameters = PlaybackParameters(s.speed, pitch)
         val freqs = EffectsParams.freqs
         val gains = s.eqBands.split(',').mapNotNull { it.toFloatOrNull() }
-        val key = "${s.eqEnabled}|${s.eqBands}|${s.bassBoost}|${s.virtualizer}|${s.loudness}|${s.autoEqProfile}"
+        val key = "${s.eqEnabled}|${s.eqBands}|${s.bassBoost}|${s.virtualizer}|${s.loudness}|${s.autoEqProfile}|${s.autoEqEnabled}|${s.autoEqTarget}"
         if (key != lastEqKey) {
             lastEqKey = key
             EffectsParams.enabled = s.eqEnabled
@@ -313,7 +340,8 @@ class PlaybackService : MediaLibraryService() {
             EffectsParams.bassBoost = s.bassBoost
             EffectsParams.surround = s.virtualizer
             EffectsParams.volumeBoost = s.loudness
-            EffectsParams.correction = if (s.autoEqName.isBlank()) null else AutoEq.Profile.decode(s.autoEqProfile)
+            EffectsParams.correction = if (s.autoEqName.isBlank() || !s.autoEqEnabled) null else AutoEq.Profile.decode(s.autoEqProfile)?.let { p ->
+                AutoEq.withTarget(p, runCatching { AutoEq.Target.valueOf(s.autoEqTarget) }.getOrDefault(AutoEq.Target.NEUTRAL)) }
             EffectsParams.bump()
         }
         EffectsParams.bypass = s.engine == "system"

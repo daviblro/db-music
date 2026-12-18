@@ -120,12 +120,12 @@ fun EqualizerScreen() {
                 }) { Icon(Icons.Default.GraphicEq, "System equalizer") }
                 Switch(s.eqEnabled, { app.settings.setEqEnabled(it) }, Modifier.padding(end = 10.dp))
             }
-            Eyebrow("$bandCount bands · ±12 dB", Modifier.padding(start = 20.dp, top = 4.dp), MaterialTheme.colorScheme.onSurfaceVariant)
+            Eyebrow("$bandCount bands · ±${if (s.engine == "system") 12 else 15} dB", Modifier.padding(start = 20.dp, top = 4.dp), MaterialTheme.colorScheme.onSurfaceVariant)
             Text("Equalizer", style = MaterialTheme.typography.displayMedium.copy(fontSize = 46.sp, lineHeight = 70.sp, fontWeight = FontWeight.Bold), modifier = Modifier.padding(start = 20.dp, bottom = 12.dp))
         }
         item {
             Surface(shape = RoundedCornerShape(28.dp), color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).height(384.dp)) {
-                EqGraph(freqs, gains, s.eqEnabled, Modifier.horizontalScroll(rememberScrollState()), ::setGain)
+                EqGraph(freqs, gains, s.eqEnabled, Modifier.horizontalScroll(rememberScrollState()), if (s.engine == "system") 12 else 15, ::setGain)
             }
         }
         item {
@@ -171,7 +171,7 @@ private fun EffectRow(title: String, desc: String, value: Int, onChange: (Int) -
 
 /** The whole band graph in one canvas: dB grid, sliders, the response curve and the frequency labels. */
 @Composable
-private fun EqGraph(freqs: FloatArray, gains: List<Int>, enabled: Boolean, modifier: Modifier, onChange: (Int, Int) -> Unit) {
+private fun EqGraph(freqs: FloatArray, gains: List<Int>, enabled: Boolean, modifier: Modifier, maxDb: Int = 12, onChange: (Int, Int) -> Unit) {
     val primary = MaterialTheme.colorScheme.primary
     val grid = MaterialTheme.colorScheme.outlineVariant
     val dim = MaterialTheme.colorScheme.onSurfaceVariant
@@ -188,7 +188,7 @@ private fun EqGraph(freqs: FloatArray, gains: List<Int>, enabled: Boolean, modif
         modifier.width(width).fillMaxHeight().pointerInput(freqs.size) {
             val top = 17.dp.toPx(); val bottom = top + 328.dp.toPx(); val mid = (top + bottom) / 2
             fun band(x: Float) = ((x - firstX.toPx()) / step.toPx()).roundToInt().coerceIn(0, freqs.lastIndex)
-            fun value(y: Float) = ((mid - y) / (mid - top) * 12).roundToInt().coerceIn(-12, 12)
+            fun value(y: Float) = ((mid - y) / (mid - top) * maxDb).roundToInt().coerceIn(-maxDb, maxDb)
             var active = 0
             detectDragGestures(onDragStart = { active = band(it.x); onChange(active, value(it.y)) }) { ch, _ ->
                 ch.consume(); val v = value(ch.position.y); if (v != latest.value.getOrNull(active)) onChange(active, v)
@@ -197,13 +197,14 @@ private fun EqGraph(freqs: FloatArray, gains: List<Int>, enabled: Boolean, modif
             val top = 17.dp.toPx(); val bottom = top + 328.dp.toPx(); val mid = (top + bottom) / 2
             detectTapGestures { o ->
                 val i = ((o.x - firstX.toPx()) / step.toPx()).roundToInt().coerceIn(0, freqs.lastIndex)
-                onChange(i, ((mid - o.y) / (mid - top) * 12).roundToInt().coerceIn(-12, 12))
+                onChange(i, ((mid - o.y) / (mid - top) * maxDb).roundToInt().coerceIn(-maxDb, maxDb))
             }
         },
     ) {
         val top = 17.dp.toPx(); val bottom = top + 328.dp.toPx(); val mid = (top + bottom) / 2
-        fun y(v: Int) = mid - v / 12f * (mid - top)
-        listOf(12 to "+12", 6 to "+6", 0 to "0", -6 to "-6", -12 to "-12").forEach { (v, l) ->
+        fun y(v: Int) = mid - v / maxDb.toFloat() * (mid - top)
+        val half = maxDb / 2
+        listOf(maxDb to "+$maxDb", half to "+$half", 0 to "0", -half to "-$half", -maxDb to "-$maxDb").forEach { (v, l) ->
             val yy = y(v)
             drawLine(grid.copy(alpha = 0.6f), Offset(36.dp.toPx(), yy), Offset(size.width, yy), 1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 4.dp.toPx())))
             val t = measurer.measure(l, small)

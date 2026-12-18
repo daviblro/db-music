@@ -1,5 +1,6 @@
 package app.musicplayer.ui.screens
 
+import app.musicplayer.data.Playlist
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -67,6 +68,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.musicplayer.App
 import app.musicplayer.data.Song
+import app.musicplayer.data.SortKey
+import app.musicplayer.data.SortOrder
+import app.musicplayer.data.CoverStore
+import app.musicplayer.data.sortedSongs
+import app.musicplayer.data.sortedAlbums
+import app.musicplayer.ui.components.SortSheet
+import app.musicplayer.ui.components.rememberArtworkPicker
 import app.musicplayer.data.db.PinnedEntity
 import app.musicplayer.data.formatShortDuration
 import app.musicplayer.ui.LocalActions
@@ -104,6 +112,20 @@ private fun CollapsingBar(visible: Boolean, title: String, art: Any?, onMenu: ()
     }
 }
 
+/** Shares the songs' audio files. */
+fun shareSongs(ctx: android.content.Context, songs: List<Song>) {
+    if (songs.isEmpty()) return
+    val i = if (songs.size == 1) android.content.Intent(android.content.Intent.ACTION_SEND).putExtra(android.content.Intent.EXTRA_STREAM, songs[0].uri)
+    else android.content.Intent(android.content.Intent.ACTION_SEND_MULTIPLE).putParcelableArrayListExtra(android.content.Intent.EXTRA_STREAM, ArrayList(songs.map { it.uri }))
+    i.setType("audio/*").addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    ctx.startActivity(android.content.Intent.createChooser(i, "Share"))
+}
+
+@Composable
+private fun PageMenu(open: Boolean, onDismiss: () -> Unit, items: List<Pair<String, () -> Unit>>) {
+    DropdownMenu(open, onDismiss) { items.forEach { (label, act) -> DropdownMenuItem(text = { Text(label) }, onClick = { onDismiss(); act() }) } }
+}
+
 @Composable
 fun AlbumDetailScreen(id: Long) {
     val app = App.instance
@@ -114,8 +136,12 @@ fun AlbumDetailScreen(id: Long) {
     val listState = rememberLazyListState()
     val collapsed by remember { derivedStateOf { listState.firstVisibleItemIndex > 0 } }
     val artist = lib.artist(album.artist)
-    val songs = album.songs
-    val multiDisc = songs.map { it.discNumber }.distinct().size > 1
+    val settings by app.settings.state.collectAsState()
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    var menu by remember { mutableStateOf(false) }
+    var sortOpen by remember { mutableStateOf(false) }
+    val songs = remember(album, settings.albumSongSort) { album.songs.sortedSongs(settings.albumSongSort) }
+    val multiDisc = settings.albumSongSort.key == SortKey.TRACK && songs.map { it.discNumber }.distinct().size > 1
     val more = remember(lib, album) { lib.albums.filter { it.artist == album.artist && it.id != album.id } }
 
     Box(Modifier.fillMaxSize()) {
@@ -166,7 +192,7 @@ fun AlbumDetailScreen(id: Long) {
                     item(key = "disc${s.discNumber}") { Text("disc ${s.discNumber}".uppercase(), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(start = 20.dp, top = 10.dp)) }
                 }
                 item(key = s.id) {
-                    SongRow(s, onClick = { app.player.play(songs, i) }, leading = {
+                    SongRow(s, pool = songs, onClick = { app.player.play(songs, i) }, leading = {
                         Box(Modifier.size(38.dp), contentAlignment = Alignment.Center) {
                             Text(if (s.trackNumber > 0) "${s.trackNumber}" else "${i + 1}", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
@@ -178,7 +204,20 @@ fun AlbumDetailScreen(id: Long) {
                 LazyRow(contentPadding = PaddingValues(horizontal = 10.dp)) { items(more, key = { it.id }) { AlbumGridItem(it, Modifier.width(142.dp)) } }
             }
         }
-        CollapsingBar(collapsed, album.title, album.artUri, onMenu = { actions.albumMenu = album })
+        CollapsingBar(collapsed, album.title, album.artUri, onMenu = { menu = true }) {
+            PageMenu(menu, { menu = false }, listOf(
+                "Tag editor" to { actions.navigate(Routes.albumTagEditor(album.id)) },
+                "Shuffle" to { app.player.shuffle(songs) },
+                "Play next" to { app.player.playNext(songs); actions.toast("Added ${songs.size} songs to the playing queue.") },
+                "Add to queue" to { app.player.addToQueue(songs); actions.toast("Added ${songs.size} songs to the playing queue.") },
+                "Add to playlist" to { actions.addToPlaylist = songs },
+                "Pin to home" to { app.scope.launch { app.db.dao().pin(PinnedEntity("album", "${album.id}")) }; actions.toast("Pinned to home") },
+                "Share" to { shareSongs(ctx, songs) },
+                "Sort songs" to { sortOpen = true },
+            ))
+        }
+        if (sortOpen) SortSheet("Album", settings.albumSongSort, listOf(SortKey.TRACK, SortKey.NAME, SortKey.ARTIST, SortKey.DURATION, SortKey.YEAR, SortKey.DATE_ADDED),
+            app.settings::setAlbumSongSort, { sortOpen = false })
     }
 }
 
@@ -200,8 +239,14 @@ fun ArtistDetailScreen(name: String, albumArtist: Boolean) {
     val isPinned = pinned.any { it.type == "artist" && it.key == artist.name }
     val ownAlbums = artist.albums.filter { it.artist.equals(artist.name, true) }
     val appearsOn = artist.albums - ownAlbums.toSet()
-    val songs = artist.songs.sortedBy { it.title.lowercase() }
-    val visibleAlbums = if (settings.includeSingles) ownAlbums else ownAlbums.filter { it.songs.size > 1 }
+    val songs = remember(artist, settings.artistSongSort) { artist.songs.sortedSongs(settings.artistSongSort) }
+    val visibleAlbums = remember(ownAlbums, settings.includeSingles, settings.artistAlbumSort) {
+        (if (settings.includeSingles) ownAlbums else ownAlbums.filter { it.songs.size > 1 }).sortedAlbums(settings.artistAlbumSort)
+    }
+    var menu by remember { mutableStateOf(false) }
+    var sortSongs by remember { mutableStateOf(false) }
+    var sortAlbums by remember { mutableStateOf(false) }
+    val pickArt = rememberArtworkPicker { bytes -> CoverStore.setCustom("artist:${artist.name}", bytes); actions.toast("Artwork saved") }
 
     Box(Modifier.fillMaxSize()) {
         LazyColumn(state = listState, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 20.dp)) {
@@ -236,7 +281,7 @@ fun ArtistDetailScreen(name: String, albumArtist: Boolean) {
                 }
             }
             item { Text("Songs", style = MaterialTheme.typography.headlineSmall.copy(fontSize = 24.sp, fontWeight = FontWeight.SemiBold), modifier = Modifier.padding(start = 19.dp, top = 12.dp, bottom = 10.dp)) }
-            itemsIndexed(songs.take(if (settings.showSeeAll && !showAllSongs) 5 else songs.size), key = { _, s -> s.id }) { i, s -> SongRow(s, onClick = { app.player.play(songs, i) }) }
+            itemsIndexed(songs.take(if (settings.showSeeAll && !showAllSongs) 5 else songs.size), key = { _, s -> s.id }) { i, s -> SongRow(s, pool = songs, onClick = { app.player.play(songs, i) }) }
             if (settings.showSeeAll && !showAllSongs && songs.size > 5) item {
                 Text("See all", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleMedium,
                     modifier = Modifier.fillMaxWidth().clickable { showAllSongs = true }.padding(horizontal = 20.dp, vertical = 10.dp))
@@ -257,7 +302,21 @@ fun ArtistDetailScreen(name: String, albumArtist: Boolean) {
                 }
             }
         }
-        CollapsingBar(collapsed, artist.name, null, onMenu = { actions.artistMenu = artist })
+        CollapsingBar(collapsed, artist.name, null, onMenu = { menu = true }) {
+            PageMenu(menu, { menu = false }, listOf(
+                "Shuffle" to { app.player.shuffle(songs) },
+                "Play next" to { app.player.playNext(songs); actions.toast("Added ${songs.size} songs to the playing queue.") },
+                "Add to queue" to { app.player.addToQueue(songs); actions.toast("Added ${songs.size} songs to the playing queue.") },
+                "Add to playlist" to { actions.addToPlaylist = songs },
+                "Choose artwork" to { pickArt() },
+                "Sort songs" to { sortSongs = true },
+                "Sort albums" to { sortAlbums = true },
+            ))
+        }
+        if (sortSongs) SortSheet("Songs", settings.artistSongSort, listOf(SortKey.NAME, SortKey.ALBUM, SortKey.DURATION, SortKey.YEAR, SortKey.DATE_ADDED),
+            app.settings::setArtistSongSort, { sortSongs = false })
+        if (sortAlbums) SortSheet("Albums", settings.artistAlbumSort, listOf(SortKey.NAME, SortKey.YEAR, SortKey.SONG_COUNT, SortKey.DATE_ADDED),
+            app.settings::setArtistAlbumSort, { sortAlbums = false })
     }
 }
 
@@ -268,6 +327,9 @@ fun PlaylistDetailScreen(id: Long) {
     val playlists by app.playlists.playlists.collectAsState()
     val pl = playlists.firstOrNull { it.id == id }
     var menu by remember { mutableStateOf(false) }
+    var sortOpen by remember { mutableStateOf(false) }
+    var lastSort by remember { mutableStateOf(SortOrder()) }
+    val pickArt = rememberArtworkPicker { bytes -> CoverStore.setCustom("playlist:$id", bytes); actions.toast("Artwork saved") }
     val exporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("audio/x-mpegurl")) { uri ->
         if (uri != null && pl != null) app.scope.launch { app.playlists.exportM3u(pl, uri); actions.toast("Saved at location ${uri.lastPathSegment}") }
     }
@@ -276,37 +338,43 @@ fun PlaylistDetailScreen(id: Long) {
         SimpleTopBar(pl.name, "${pl.songs.size} ${if (pl.songs.size == 1) "Song" else "Songs"}") {
             Box {
                 IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "More options") }
-                DropdownMenu(menu, { menu = false }) {
-                    DropdownMenuItem(text = { Text("Add to queue") }, onClick = { menu = false; app.player.addToQueue(pl.songs) })
-                    DropdownMenuItem(text = { Text("Rename") }, onClick = { menu = false; actions.playlistMenu = pl })
-                    DropdownMenuItem(text = { Text("Save as file") }, onClick = {
-                        menu = false
-                        val ctx = app as android.content.Context
-                        val tree = ctx.getSharedPreferences("playlists", 0).getString("export", null)?.let { android.net.Uri.parse(it) }
-                        val target = tree?.let { androidx.documentfile.provider.DocumentFile.fromTreeUri(ctx, it) }?.takeIf { it.canWrite() }
-                        if (target == null) exporter.launch("${pl.name}.m3u")
-                        else app.scope.launch {
-                            target.findFile("${pl.name}.m3u")?.delete()
-                            val f = target.createFile("audio/x-mpegurl", "${pl.name}.m3u")
-                            if (f != null) { app.playlists.exportM3u(pl, f.uri); actions.toast("Saved at location ${target.name}/${pl.name}.m3u") }
-                            else exporter.launch("${pl.name}.m3u")
-                        }
-                    })
-                    DropdownMenuItem(text = { Text("Remove duplicates") }, onClick = { menu = false; app.scope.launch { app.playlists.removeDuplicates(pl.id) } })
-                    DropdownMenuItem(text = { Text("Pin to home") }, onClick = { menu = false; app.scope.launch { app.db.dao().pin(PinnedEntity("playlist", "${pl.id}")) }; actions.toast("Pinned to home") })
-                    DropdownMenuItem(text = { Text("Delete playlist") }, onClick = {
-                        menu = false; app.scope.launch { app.playlists.delete(pl.id) }; actions.nav.popBackStack(); actions.toast("Deleted playlists successfully")
-                    })
-                }
+                PageMenu(menu, { menu = false }, listOf(
+                    "Shuffle" to { app.player.shuffle(pl.songs) },
+                    "Play next" to { app.player.playNext(pl.songs); actions.toast("Added ${pl.songs.size} songs to the playing queue.") },
+                    "Add to queue" to { app.player.addToQueue(pl.songs); actions.toast("Added ${pl.songs.size} songs to the playing queue.") },
+                    "Save as file" to { savePlaylist(pl, exporter::launch, actions::toast) },
+                    "Choose artwork" to { pickArt() },
+                    "Remove duplicates" to { app.scope.launch { app.playlists.removeDuplicates(pl.id) } },
+                    "Sort songs" to { sortOpen = true },
+                ))
             }
         }
         if (pl.songs.isEmpty()) { EmptyState(Icons.AutoMirrored.Filled.QueueMusic, "Playlist is empty", "You can add a song to a playlist by clicking on the option button next to the song and selecting the 'Add to playlist' option."); return@Column }
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 13.dp)) {
             item { PlayShuffleRow(pl.songs) }
             itemsIndexed(pl.songs, key = { i, s -> "$i-${s.id}" }) { i, s ->
-                SongRow(s, onClick = { app.player.play(pl.songs, i) }, onMenu = { actions.openSongMenu(s, playlistId = pl.id) })
+                SongRow(s, pool = pl.songs, onClick = { app.player.play(pl.songs, i) }, onMenu = { actions.openSongMenu(s, playlistId = pl.id) })
             }
         }
+    }
+    if (sortOpen) SortSheet("Playlist", lastSort, listOf(SortKey.NAME, SortKey.ALBUM, SortKey.ARTIST, SortKey.DURATION, SortKey.YEAR, SortKey.DATE_ADDED), { o ->
+        lastSort = o
+        app.scope.launch { app.playlists.setSongs(pl.id, pl.songs.sortedSongs(o).map { it.id }) }
+    }, { sortOpen = false })
+}
+
+/** "Save as file": writes NAME.m3u into the chosen export folder, or asks where to save it. */
+fun savePlaylist(pl: Playlist, ask: (String) -> Unit, toast: (String) -> Unit) {
+    val app = App.instance
+    val ctx = app as android.content.Context
+    val tree = ctx.getSharedPreferences("playlists", 0).getString("export", null)?.let { android.net.Uri.parse(it) }
+    val target = tree?.let { androidx.documentfile.provider.DocumentFile.fromTreeUri(ctx, it) }?.takeIf { it.canWrite() }
+    if (target == null) ask("${pl.name}.m3u")
+    else app.scope.launch {
+        target.findFile("${pl.name}.m3u")?.delete()
+        val f = target.createFile("audio/x-mpegurl", "${pl.name}.m3u")
+        if (f != null) { app.playlists.exportM3u(pl, f.uri); toast("Saved at location ${target.name}/${pl.name}.m3u") }
+        else ask("${pl.name}.m3u")
     }
 }
 

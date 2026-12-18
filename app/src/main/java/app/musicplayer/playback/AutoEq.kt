@@ -21,6 +21,47 @@ object AutoEq {
     /** One measured model. [path] is relative to results/ and still URL-encoded. */
     data class Headphone(val name: String, val source: String, val path: String) {
         val label: String get() = "$name · $source"
+        /** Over-ear, In-ear or Earbud, read from the result folder. */
+        val form: String get() {
+            val p = URLDecoder.decode(path, "UTF-8").lowercase()
+            return when { "earbud" in p -> "Earbud"; "in-ear" in p || "iem" in p -> "In-ear"; else -> "Over-ear" }
+        }
+        val brand: String get() = name.substringBefore(' ').uppercase()
+    }
+
+    /** Tonal targets layered on top of the correction (Neutral = correction only). */
+    enum class Target(val title: String, val extra: List<Filter>) {
+        NEUTRAL("Neutral", emptyList()),
+        BASS("Bass+", listOf(Filter('L', 105.0, 4.0, 0.7))),
+        TREBLE("Treble+", listOf(Filter('H', 8000.0, 3.0, 0.7))),
+        V_SHAPE("V-shape", listOf(Filter('L', 105.0, 4.0, 0.7), Filter('H', 8000.0, 3.0, 0.7))),
+    }
+
+    /** The profile with the target's filters added; the preamp drops by the largest boost so nothing clips. */
+    fun withTarget(p: Profile, t: Target): Profile =
+        if (t.extra.isEmpty()) p else Profile(p.preampDb - t.extra.maxOf { it.gainDb }, p.filters + t.extra)
+
+    /** Response in dB of the profile's filters (without preamp) at [freqs], for drawing the curve. */
+    fun responseDb(p: Profile, freqs: DoubleArray, fs: Double = 48000.0): DoubleArray = DoubleArray(freqs.size) { i ->
+        val w = 2 * Math.PI * freqs[i] / fs
+        p.filters.sumOf { f ->
+            val a = Math.pow(10.0, f.gainDb / 40); val w0 = 2 * Math.PI * f.fc / fs
+            val alpha = Math.sin(w0) / (2 * f.q); val cs = Math.cos(w0)
+            val (b, aa) = when (f.type) {
+                'L' -> { val sa = 2 * Math.sqrt(a) * alpha
+                    doubleArrayOf(a * ((a + 1) - (a - 1) * cs + sa), 2 * a * ((a - 1) - (a + 1) * cs), a * ((a + 1) - (a - 1) * cs - sa)) to
+                        doubleArrayOf((a + 1) + (a - 1) * cs + sa, -2 * ((a - 1) + (a + 1) * cs), (a + 1) + (a - 1) * cs - sa) }
+                'H' -> { val sa = 2 * Math.sqrt(a) * alpha
+                    doubleArrayOf(a * ((a + 1) + (a - 1) * cs + sa), -2 * a * ((a - 1) + (a + 1) * cs), a * ((a + 1) + (a - 1) * cs - sa)) to
+                        doubleArrayOf((a + 1) - (a - 1) * cs + sa, 2 * ((a - 1) - (a + 1) * cs), (a + 1) - (a - 1) * cs - sa) }
+                else -> doubleArrayOf(1 + alpha * a, -2 * cs, 1 - alpha * a) to doubleArrayOf(1 + alpha / a, -2 * cs, 1 - alpha / a)
+            }
+            fun mag(c: DoubleArray): Double {
+                val re = c[0] + c[1] * Math.cos(w) + c[2] * Math.cos(2 * w); val im = -c[1] * Math.sin(w) - c[2] * Math.sin(2 * w)
+                return Math.sqrt(re * re + im * im)
+            }
+            20 * Math.log10(mag(b) / mag(aa))
+        }
     }
 
     data class Filter(val type: Char, val fc: Double, val gainDb: Double, val q: Double)

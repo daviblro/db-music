@@ -10,6 +10,40 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); ver
 
 ## Unreleased
 
+### Added
+
+- A Queue tab can be added to the bottom bar, and the home screen has new rows: Daily mixes, Hidden gems,
+  On repeat, Favorites, Listening stats and Trending up. The For you row gains a Rediscover mix.
+- AutoEq shows the correction curve, can be switched off without losing the profile, and offers Neutral, Bass+,
+  Treble+ and V-shape targets. The headphone list can be filtered by Over-ear, IEM and Earbud.
+- The sleep timer can fade the music out over its last 10 seconds.
+- Playlists tab: Favorites and History cards, sort and grid or list view, M3U import, device playlists, and a menu
+  on every playlist (rename, choose artwork, save as file, pin to home).
+- Album, artist and playlist pages have Oto's menus: sort songs and albums, choose artwork, share, edit tags for
+  a whole album, remove duplicates.
+- Lyrics editor: paste, search LRCLIB for plain or synced lyrics, or open a .lrc, .ttml or .txt file.
+- ReplayGain is applied, with separate preamps for tagged and untagged songs.
+- Song details show the format, sample rate, bit depth, channels, file, artwork and tags. Hi-Res Lossless files
+  are marked on the now playing screen.
+- Now playing themes Colored, Glow, Material You, Shimmer, Editorial and Editorial Blur, chosen from previews.
+- Search suggests a close match ("Did you mean?") when nothing is found.
+- Adding songs a playlist already has asks before adding them again.
+- Artist and genre separators can be words as well as symbols, and the drawer has an About entry.
+- Long-press a song to select several: play them next, add them to the queue or a playlist, share or delete them,
+  or select the whole list.
+- Listening stats show your sessions (count, average and longest), top albums as covers and a Genres breakdown.
+  The home screen's Listening stats card shows plays, time listened, tracks explored and your top track.
+
+### Changed
+
+- Settings choices, sort options, the tab bar and the home rows open as bottom sheets laid out like Oto Music.
+- The equalizer allows ±15 dB with the Enhanced engine.
+- "Lower volume on focal loss" replaces Audio ducking; when it is off, the music pauses instead.
+- The blacklist page is called Hidden folders.
+- The cast sheet is called Cast audio and names the local output: Phone speaker, or Headphones when they are
+  connected.
+- Long-pressing a song selects it instead of opening its menu; the menu stays on the ⋮ button.
+
 ## [0.1.2] - 2026-12-18
 
 ### Added
@@ -60,4 +94,6 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); ver
 - **Settings › About › Check for updates** installs new versions from inside the app, and a *What's new* dialog
   after an update shows what changed.
 
+[0.1.2]: https://github.com/daviblro/music-player/releases/tag/v0.1.2
+[0.1.1]: https://github.com/daviblro/music-player/releases/tag/v0.1.1
 [0.1.0]: https://github.com/daviblro/music-player/releases/tag/v0.1.0

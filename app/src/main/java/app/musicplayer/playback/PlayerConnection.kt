@@ -217,7 +217,7 @@ class PlayerConnection(
 
     val controllerOrNull: Player? get() = controller
 
-    fun startSleepTimer(minutes: Int, finishSong: Boolean) = withController { SleepTimer.start(it, minutes, finishSong) }
+    fun startSleepTimer(minutes: Int, finishSong: Boolean, fadeOut: Boolean = false) = withController { SleepTimer.start(it, minutes, finishSong, fadeOut) }
 
     fun isFavorite(id: Long) = favorites.value.contains(id)
 

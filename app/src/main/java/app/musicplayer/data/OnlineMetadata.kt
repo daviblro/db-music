@@ -33,6 +33,22 @@ object OnlineMetadata {
 
     data class Cover(val thumbUrl: String, val imageUrl: String, val label: String)
 
+    /** A lyrics result from LRCLIB. Either text may be empty. */
+    data class LyricsMatch(val title: String, val artist: String, val album: String, val durationSec: Int, val plain: String, val synced: String)
+
+    /** Searches LRCLIB (lrclib.net), a free and open lyrics database with plain and time-synced lyrics. */
+    suspend fun searchLyrics(title: String, artist: String): List<LyricsMatch> = withContext(Dispatchers.IO) {
+        val url = "https://lrclib.net/api/search".toHttpUrl().newBuilder().apply {
+            if (artist.isNotBlank() && artist != "Unknown") { addQueryParameter("track_name", title); addQueryParameter("artist_name", artist) }
+            else addQueryParameter("q", title)
+        }.build().toString()
+        val arr = JSONArray(getJson(url) ?: return@withContext emptyList())
+        (0 until arr.length()).map { arr.getJSONObject(it) }.map { o ->
+            LyricsMatch(o.optString("trackName"), o.optString("artistName"), o.optString("albumName"), o.optDouble("duration", 0.0).toInt(),
+                if (o.isNull("plainLyrics")) "" else o.optString("plainLyrics"), if (o.isNull("syncedLyrics")) "" else o.optString("syncedLyrics"))
+        }.filter { it.plain.isNotBlank() || it.synced.isNotBlank() }
+    }
+
     private val userAgent = "MusicPlayer/${BuildConfig.VERSION_NAME} ( https://github.com/${BuildConfig.UPDATE_REPO} )"
     private val http by lazy {
         OkHttpClient.Builder().connectTimeout(15, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS).build()

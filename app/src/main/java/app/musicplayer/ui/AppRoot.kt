@@ -1,9 +1,17 @@
 package app.musicplayer.ui
 
+import app.musicplayer.ui.screens.QueueTabScreen
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.BackHandler
+import app.musicplayer.ui.screens.shareSongs
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.automirrored.filled.Redo
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -98,6 +106,7 @@ import app.musicplayer.ui.components.Artwork
 import app.musicplayer.ui.player.NowPlayingScreen
 import app.musicplayer.ui.player.PlayerSheets
 import app.musicplayer.ui.screens.AlbumDetailScreen
+import app.musicplayer.ui.screens.AlbumTagEditorScreen
 import app.musicplayer.ui.screens.AlbumsScreen
 import app.musicplayer.ui.screens.ArtistDetailScreen
 import app.musicplayer.ui.screens.ArtistsScreen
@@ -132,6 +141,7 @@ val TAB_SPECS = listOf(
     TabSpec(BottomTab.ARTISTS, Routes.ARTISTS, Icons.Outlined.InterpreterMode, Icons.Filled.InterpreterMode),
     TabSpec(BottomTab.GENRES, Routes.GENRES, Icons.Outlined.Category, Icons.Filled.Category),
     TabSpec(BottomTab.FOLDERS, Routes.FOLDERS, Icons.Outlined.Folder, Icons.Filled.Folder),
+    TabSpec(BottomTab.QUEUE, "queue_tab", Icons.AutoMirrored.Filled.PlaylistPlay, Icons.AutoMirrored.Filled.PlaylistPlay),
 )
 
 @Composable
@@ -230,6 +240,7 @@ fun AppRoot(openPlayerRequest: Int, externalUri: Uri?, shortcut: Pair<String, Lo
                         composable(Routes.ARTISTS) { ArtistsScreen() }
                         composable(Routes.GENRES) { GenresScreen() }
                         composable(Routes.FOLDERS) { FoldersScreen() }
+                        composable("queue_tab") { QueueTabScreen() }
                         composable(Routes.SEARCH) { SearchScreen() }
                         composable(Routes.STATS) { StatsScreen() }
                         composable(Routes.EQUALIZER) { EqualizerScreen() }
@@ -249,6 +260,7 @@ fun AppRoot(openPlayerRequest: Int, externalUri: Uri?, shortcut: Pair<String, Lo
                         composable("folder/{path}") { FolderScreen(Uri.decode(it.arguments?.getString("path").orEmpty())) }
                         composable("list/{kind}") { SongListScreen(it.arguments?.getString("kind").orEmpty()) }
                         composable("tags/{id}", listOf(navArgument("id") { type = NavType.LongType })) { TagEditorScreen(it.arguments?.getLong("id") ?: 0) }
+                        composable("albumtags/{id}", listOf(navArgument("id") { type = NavType.LongType })) { AlbumTagEditorScreen(it.arguments?.getLong("id") ?: 0) }
                         composable("lyrics/{id}", listOf(navArgument("id") { type = NavType.LongType })) { LyricsEditorScreen(it.arguments?.getLong("id") ?: 0) }
                     }
                 }
@@ -261,6 +273,8 @@ fun AppRoot(openPlayerRequest: Int, externalUri: Uri?, shortcut: Pair<String, Lo
                     BackHandler { actions.playerExpanded = false }
                     NowPlayingScreen(onCollapse = { actions.playerExpanded = false })
                 }
+
+                if (actions.selection.isNotEmpty() && !actions.playerExpanded) SelectionBar()
 
                 PlayerSheets()
                 LibraryMenus()
@@ -333,6 +347,41 @@ fun MiniPlayer() {
             val frac = if (ps.duration > 0) (pos.toFloat() / ps.duration).coerceIn(0f, 1f) else 0f
             Box(Modifier.fillMaxWidth().height(2.dp)) {
                 Box(Modifier.fillMaxWidth(frac).height(2.dp).background(MaterialTheme.colorScheme.primary))
+            }
+        }
+    }
+}
+
+
+/** Selection mode bar: "N selected", Play next, Add to queue, and a menu with Add to playlist, Share, Select all, Delete. */
+@Composable
+private fun SelectionBar() {
+    val app = App.instance
+    val actions = LocalActions.current
+    val ctx = LocalContext.current
+    val entry = actions.nav.currentBackStackEntryAsState().value?.id
+    LaunchedEffect(entry) { if (entry != null && entry != actions.selectionRoute) actions.selection.clear() }
+    BackHandler { actions.selection.clear() }
+    var menu by remember { mutableStateOf(false) }
+    fun done(msg: String? = null) { msg?.let { actions.toast(it) }; actions.selection.clear() }
+    Surface(color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
+        Row(Modifier.statusBarsPadding().height(64.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = { actions.selection.clear() }) { Icon(Icons.Default.Close, "Clear selection", tint = MaterialTheme.colorScheme.primary) }
+            Text("${actions.selection.size} selected", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary, modifier = Modifier.weight(1f).padding(start = 8.dp))
+            IconButton(onClick = { app.player.playNext(actions.selection.toList()); done("Playing next") }) { Icon(Icons.AutoMirrored.Filled.Redo, "Play next", tint = MaterialTheme.colorScheme.primary) }
+            IconButton(onClick = { app.player.addToQueue(actions.selection.toList()); done("Added to queue") }) { Icon(Icons.AutoMirrored.Filled.PlaylistPlay, "Add to queue", tint = MaterialTheme.colorScheme.primary) }
+            Box {
+                IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "More options") }
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    DropdownMenuItem(text = { Text("Add to playlist") }, onClick = { menu = false; actions.addToPlaylist = actions.selection.toList(); actions.selection.clear() })
+                    DropdownMenuItem(text = { Text("Share") }, onClick = { menu = false; shareSongs(ctx, actions.selection.toList()); actions.selection.clear() })
+                    DropdownMenuItem(text = { Text("Select all") }, onClick = {
+                        menu = false
+                        val have = actions.selection.map { it.id }.toSet()
+                        actions.selection.addAll(actions.selectionPool.filter { it.id !in have })
+                    })
+                    DropdownMenuItem(text = { Text("Delete from device") }, onClick = { menu = false; actions.deleteSongs = actions.selection.toList(); actions.selection.clear() })
+                }
             }
         }
     }

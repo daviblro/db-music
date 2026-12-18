@@ -1,5 +1,6 @@
 package app.musicplayer.ui.player
 
+import androidx.compose.material.icons.automirrored.filled.VolumeDown
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -130,11 +131,6 @@ private fun QueueSheet(onDismiss: () -> Unit) {
     val app = App.instance
     val actions = LocalActions.current
     val ps by app.player.state.collectAsState()
-    val list = rememberLazyListState()
-    LaunchedEffect(Unit) { list.scrollToItem((ps.index - 2).coerceAtLeast(0)) }
-    var dragFrom by remember { mutableIntStateOf(-1) }
-    var dragOffset by remember { mutableFloatStateOf(0f) }
-    val rowHeightPx = with(androidx.compose.ui.platform.LocalDensity.current) { 76.dp.toPx() }
     androidx.activity.compose.BackHandler(onBack = onDismiss)
     Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh, contentColor = MaterialTheme.colorScheme.onSurface, modifier = Modifier.fillMaxSize()) {
         Column(Modifier.statusBarsPadding()) {
@@ -169,48 +165,7 @@ private fun QueueSheet(onDismiss: () -> Unit) {
                     Text("Up next", style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Medium, fontSize = 24.sp),
                         modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 4.dp, bottom = 12.dp))
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
-                    LazyColumn(state = list, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
-                        itemsIndexed(ps.queue, key = { i, s -> "$i-${s.id}" }) { i, s ->
-                            val isCurrent = i == ps.index
-                            val dragging = i == dragFrom
-                            Row(
-                                Modifier.fillMaxWidth().height(76.dp)
-                                    .then(if (dragging) Modifier.offset { IntOffset(0, dragOffset.roundToInt()) } else Modifier)
-                                    .background(if (isCurrent || dragging) MaterialTheme.colorScheme.surfaceContainerHigh else MaterialTheme.colorScheme.surfaceContainerLow)
-                                    .pointerInput(i) { detectTapGestures { app.player.skipTo(i) } }
-                                    .padding(start = 19.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Box {
-                                    Artwork(s.artUri, Modifier.size(46.dp), RoundedCornerShape(12.dp))
-                                    Box(Modifier.align(Alignment.BottomCenter).offset(y = 6.dp).size(18.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceContainerHighest), contentAlignment = Alignment.Center) {
-                                        Text("${i + 1}", fontSize = 9.sp, color = MaterialTheme.colorScheme.onSurface)
-                                    }
-                                }
-                                Spacer(Modifier.width(14.dp))
-                                Column(Modifier.weight(1f)) {
-                                    Text(s.title, style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp, letterSpacing = 0.sp, fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal),
-                                        color = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text("${s.artist}  ·  ${formatDuration(s.duration)}", style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp), color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
-                                }
-                                IconButton(onClick = { actions.openSongMenu(s, queueIndex = i) }) { Icon(Icons.Default.MoreVert, "More options") }
-                                Icon(
-                                    Icons.Default.DragHandle, "Drag handle",
-                                    modifier = Modifier.padding(end = 14.dp, start = 4.dp).size(26.dp).pointerInput(i) {
-                                        detectDragGestures(
-                                            onDragStart = { dragFrom = i; dragOffset = 0f },
-                                            onDragEnd = {
-                                                val to = (dragFrom + (dragOffset / rowHeightPx).roundToInt()).coerceIn(0, ps.queue.lastIndex)
-                                                if (to != dragFrom) app.player.move(dragFrom, to)
-                                                dragFrom = -1; dragOffset = 0f
-                                            },
-                                            onDragCancel = { dragFrom = -1; dragOffset = 0f },
-                                        ) { change, d -> change.consume(); dragOffset += d.y }
-                                    },
-                                )
-                            }
-                        }
-                    }
+                    QueueList(Modifier.fillMaxSize())
                 }
             }
         }
@@ -225,6 +180,7 @@ private fun SleepTimerSheet(onDismiss: () -> Unit) {
     val timer by SleepTimer.state.collectAsState()
     var minutes by remember { mutableIntStateOf(30) }
     var finishSong by remember { mutableStateOf(timer.finishSong) }
+    var fadeOut by remember { mutableStateOf(timer.fadeOut) }
     val presets = listOf(5 to "5m", 10 to "10m", 15 to "15m", 30 to "30m", 45 to "45m", 60 to "1h", 90 to "1h 30m")
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = MaterialTheme.colorScheme.surfaceContainerLow, dragHandle = { Box(Modifier.padding(top = 10.dp, bottom = 14.dp).size(32.dp, 4.dp).clip(CircleShape).background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f))) }) {
         Column(Modifier.verticalScroll(rememberScrollState()).navigationBarsPadding().padding(horizontal = 20.dp).padding(bottom = 12.dp)) {
@@ -270,6 +226,20 @@ private fun SleepTimerSheet(onDismiss: () -> Unit) {
                     Switch(finishSong, { finishSong = it })
                 }
             }
+            Spacer(Modifier.height(8.dp))
+            Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+                Row(Modifier.padding(horizontal = 15.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHighest, modifier = Modifier.size(37.dp)) {
+                        Icon(Icons.AutoMirrored.Filled.VolumeDown, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(9.dp))
+                    }
+                    Spacer(Modifier.width(13.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text("Fade out", style = MaterialTheme.typography.titleMedium)
+                        Text("Last 10 sec", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Switch(fadeOut, { fadeOut = it })
+                }
+            }
             if (timer.active) {
                 Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
@@ -284,7 +254,7 @@ private fun SleepTimerSheet(onDismiss: () -> Unit) {
                 Button(onClick = onDismiss, modifier = Modifier.weight(1f).height(50.dp), colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHighest, contentColor = MaterialTheme.colorScheme.primary)) {
                     Text("Cancel", style = MaterialTheme.typography.titleMedium)
                 }
-                Button(onClick = { app.player.startSleepTimer(minutes, finishSong); actions.toast("Stops at $stops"); onDismiss() }, modifier = Modifier.weight(1f).height(50.dp)) {
+                Button(onClick = { app.player.startSleepTimer(minutes, finishSong, fadeOut); actions.toast("Stops at $stops"); onDismiss() }, modifier = Modifier.weight(1f).height(50.dp)) {
                     Text("Start", style = MaterialTheme.typography.titleMedium)
                 }
             }
@@ -383,3 +353,59 @@ private fun ValueSlider(label: String, value: Float, range: ClosedFloatingPointR
 
 @Suppress("unused")
 private val unusedIcon = Icons.AutoMirrored.Outlined.Notes
+
+
+/** The playing queue: tap to jump, drag the handle to reorder. Used by the queue sheet and the Queue tab. */
+@Composable
+fun QueueList(modifier: Modifier = Modifier) {
+    val app = App.instance
+    val actions = LocalActions.current
+    val ps by app.player.state.collectAsState()
+    val list = rememberLazyListState()
+    LaunchedEffect(Unit) { list.scrollToItem((ps.index - 2).coerceAtLeast(0)) }
+    var dragFrom by remember { mutableIntStateOf(-1) }
+    var dragOffset by remember { mutableFloatStateOf(0f) }
+    val rowHeightPx = with(androidx.compose.ui.platform.LocalDensity.current) { 76.dp.toPx() }
+    LazyColumn(state = list, modifier = modifier, contentPadding = PaddingValues(bottom = 24.dp)) {
+        itemsIndexed(ps.queue, key = { i, s -> "$i-${s.id}" }) { i, s ->
+            val isCurrent = i == ps.index
+            val dragging = i == dragFrom
+            Row(
+                Modifier.fillMaxWidth().height(76.dp)
+                    .then(if (dragging) Modifier.offset { IntOffset(0, dragOffset.roundToInt()) } else Modifier)
+                    .background(if (isCurrent || dragging) MaterialTheme.colorScheme.surfaceContainerHigh else MaterialTheme.colorScheme.surfaceContainerLow)
+                    .pointerInput(i) { detectTapGestures { app.player.skipTo(i) } }
+                    .padding(start = 19.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box {
+                    Artwork(s.artUri, Modifier.size(46.dp), RoundedCornerShape(12.dp))
+                    Box(Modifier.align(Alignment.BottomCenter).offset(y = 6.dp).size(18.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceContainerHighest), contentAlignment = Alignment.Center) {
+                        Text("${i + 1}", fontSize = 9.sp, color = MaterialTheme.colorScheme.onSurface)
+                    }
+                }
+                Spacer(Modifier.width(14.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(s.title, style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp, letterSpacing = 0.sp, fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal),
+                        color = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("${s.artist}  ·  ${formatDuration(s.duration)}", style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp), color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                }
+                IconButton(onClick = { actions.openSongMenu(s, queueIndex = i) }) { Icon(Icons.Default.MoreVert, "More options") }
+                Icon(
+                    Icons.Default.DragHandle, "Drag handle",
+                    modifier = Modifier.padding(end = 14.dp, start = 4.dp).size(26.dp).pointerInput(i) {
+                        detectDragGestures(
+                            onDragStart = { dragFrom = i; dragOffset = 0f },
+                            onDragEnd = {
+                                val to = (dragFrom + (dragOffset / rowHeightPx).roundToInt()).coerceIn(0, ps.queue.lastIndex)
+                                if (to != dragFrom) app.player.move(dragFrom, to)
+                                dragFrom = -1; dragOffset = 0f
+                            },
+                            onDragCancel = { dragFrom = -1; dragOffset = 0f },
+                        ) { change, d -> change.consume(); dragOffset += d.y }
+                    },
+                )
+            }
+        }
+    }
+}

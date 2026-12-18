@@ -142,13 +142,18 @@ fun SearchScreen() {
             if (nothing) item {
                 Column(Modifier.fillMaxWidth().padding(40.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     Text("No results for “$q”", style = MaterialTheme.typography.titleLarge)
-                    Text("Try a different term", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    val suggestion = remember(q, lib) { didYouMean(q, lib) }
+                    if (suggestion != null) {
+                        Spacer(Modifier.height(12.dp))
+                        Text("Did you mean?", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        androidx.compose.material3.AssistChip(onClick = { query = suggestion }, label = { Text(suggestion) }, modifier = Modifier.padding(top = 6.dp))
+                    } else Text("Try a different term", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
             if ((filter == "All" || filter == "Songs") && songs.isNotEmpty()) {
                 item { Eyebrow("${songs.size} ${if (songs.size == 1) "song" else "songs"}", Modifier.padding(start = 20.dp, top = 10.dp, bottom = 3.dp), MaterialTheme.colorScheme.onSurfaceVariant) }
                 itemsIndexed(if (filter == "All") songs.take(20) else songs, key = { _, s -> "s" + s.id }) { i, s ->
-                    SongRow(s, onClick = { saveQuery(); app.player.play(songs, i) }, highlightQuery = q)
+                    SongRow(s, pool = songs, onClick = { saveQuery(); app.player.play(songs, i) }, highlightQuery = q)
                 }
             }
             if ((filter == "All" || filter == "Albums") && albums.isNotEmpty()) {
@@ -163,7 +168,7 @@ fun SearchScreen() {
                 item { Eyebrow("${pls.size} ${if (pls.size == 1) "playlist" else "playlists"}", Modifier.padding(start = 20.dp, top = 10.dp, bottom = 3.dp), MaterialTheme.colorScheme.onSurfaceVariant) }
                 items(pls, key = { "p" + it.id }) { pl ->
                     Row(Modifier.fillMaxWidth().clickable { actions.navigate(Routes.playlist(pl.id)) }.padding(horizontal = 17.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Artwork(pl.songs.firstOrNull()?.artUri, Modifier.size(47.dp), icon = Icons.AutoMirrored.Filled.QueueMusic)
+                        Artwork(pl.artUri, Modifier.size(47.dp), icon = Icons.AutoMirrored.Filled.QueueMusic)
                         Spacer(Modifier.width(15.dp))
                         Text(pl.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
@@ -177,4 +182,25 @@ fun SearchScreen() {
             }
         }
     }
+}
+
+
+/** Closest title, artist or album name to [q] by edit distance, when it is close enough to be a typo. */
+internal fun didYouMean(q: String, lib: app.musicplayer.data.Library): String? {
+    val needle = q.lowercase()
+    if (needle.length < 3) return null
+    fun dist(a: String, b: String): Int {
+        val prev = IntArray(b.length + 1) { it }; val cur = IntArray(b.length + 1)
+        for (i in 1..a.length) {
+            cur[0] = i
+            for (j in 1..b.length) cur[j] = minOf(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + if (a[i - 1] == b[j - 1]) 0 else 1)
+            cur.copyInto(prev)
+        }
+        return prev[b.length]
+    }
+    val names = (lib.artists.map { it.name } + lib.albums.map { it.title } + lib.songs.map { it.title }).distinct()
+    return names.asSequence().flatMap { n -> sequenceOf(n) + n.split(' ').filter { it.length >= 3 }.asSequence() }
+        .map { n -> val l = n.lowercase(); n to (needle.length - 1..needle.length + 1).minOf { dist(needle, l.take(it)) } }
+        .filter { it.second <= maxOf(1, (needle.length + 1) / 3) }
+        .minByOrNull { it.second }?.first
 }

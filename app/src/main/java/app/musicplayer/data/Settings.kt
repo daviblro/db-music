@@ -23,20 +23,32 @@ enum class ThemeMode { LIGHT, DARK, SYSTEM }
 enum class HomeRow(val title: String) {
     SHORTCUTS("Shortcuts"),
     MIXES("For you"),
-    PINNED("Pinned items"),
+    PINNED("Pinned"),
+    DAILY_MIXES("Daily mixes"),
+    HIDDEN_GEMS("Hidden gems"),
+    ON_REPEAT("On repeat"),
+    TOP_TRACKS("Top tracks"),
+    FORGOTTEN("Forgotten"),
+    TOP_ALBUMS("Top albums"),
+    TOP_ARTISTS("Top artists"),
     RECENTLY_ADDED("Recently added songs"),
     RECENT_ALBUMS("Recently played albums"),
     RECENT_ARTISTS("Recent Artists"),
-    TOP_TRACKS("Top tracks"),
-    TOP_ALBUMS("Top albums"),
-    TOP_ARTISTS("Top artists"),
-    FORGOTTEN("Forgotten"),
+    FAVORITES("Favorites"),
+    STATS("Listening stats"),
+    TRENDING("Trending up"),
     PLAYLISTS("Your playlists"),
 }
 
-enum class BottomTab(val title: String) { HOME("Home"), ALBUMS("Albums"), SONGS("Songs"), PLAYLISTS("Playlists"), ARTISTS("Artists"), GENRES("Genres"), FOLDERS("Folders") }
+enum class BottomTab(val title: String) { HOME("Home"), ALBUMS("Albums"), SONGS("Songs"), PLAYLISTS("Playlists"), ARTISTS("Artists"), GENRES("Genres"), FOLDERS("Folders"), QUEUE("Queue") }
 
-enum class NowPlayingTheme(val title: String) { DEFAULT("Default"), BLUR("Blur"), GRADIENT("Gradient"), GRADIENT_BLUR("Gradient Blur"), EDITORIAL("Editorial"), EDITORIAL_BLUR("Editorial Blur") }
+enum class NowPlayingTheme(val title: String, val animated: Boolean = false) {
+    DEFAULT("Default"), COLORED("Colored"), GRADIENT("Gradient"), BLUR("Blur"), GRADIENT_BLUR("Gradient Blur"),
+    GLOW("Glow", true), MATERIAL_YOU("Material You"), SHIMMER("Shimmer", true), EDITORIAL("Editorial"), EDITORIAL_BLUR("Editorial Blur");
+
+    val blurred get() = this == BLUR || this == GRADIENT_BLUR || this == EDITORIAL_BLUR
+    val editorial get() = this == EDITORIAL || this == EDITORIAL_BLUR
+}
 
 enum class Palette(val title: String, val seed: Long) {
     OTO_CUSTOM("Custom", 0xFF1474E8), HUE("Hue", 0xFF6750A4), VIBRANT("Vibrant", 0xFFE8590C),
@@ -55,17 +67,25 @@ data class AppSettings(
     val showVolumeSlider: Boolean = false,
     val extraControls: Boolean = false,
     val tabs: List<BottomTab> = listOf(BottomTab.HOME, BottomTab.ALBUMS, BottomTab.SONGS, BottomTab.PLAYLISTS, BottomTab.ARTISTS),
-    val homeRows: List<HomeRow> = HomeRow.entries.toList(),
+    val homeRows: List<HomeRow> = HomeRow.entries.filter { it != HomeRow.TRENDING && it != HomeRow.PLAYLISTS },
     val showSeeAll: Boolean = true,
     val songSort: SortOrder = SortOrder(),
     val albumSort: SortOrder = SortOrder(),
+    val albumSongSort: SortOrder = SortOrder(SortKey.TRACK),
+    val artistSongSort: SortOrder = SortOrder(),
+    val artistAlbumSort: SortOrder = SortOrder(SortKey.YEAR, false),
+    val playlistSort: SortOrder = SortOrder(),
+    val playlistsGrid: Boolean = true,
     val artistSort: SortOrder = SortOrder(),
     val albumsGrid: Boolean = true,
     val artistsGrid: Boolean = true,
     val multipleArtists: Boolean = false,
-    val artistSeparators: String = ",;&",
+    val artistSeparators: String = ",&;",
+    /** Word separators, "|"-joined (e.g. "feat.|ft."). */
+    val artistWords: String = "",
     val multipleGenres: Boolean = false,
-    val genreSeparators: String = ",;&",
+    val genreSeparators: String = ",&;",
+    val genreWords: String = "",
     val showAlbumArtist: Boolean = false,
     val alwaysFirstArtist: Boolean = false,
     val includeSingles: Boolean = true,
@@ -88,6 +108,7 @@ data class AppSettings(
     val castResumeOnPhone: Boolean = false,
     val replayGainMode: Int = 0,
     val replayGainPreamp: Float = 0f,
+    val replayGainPreampUntagged: Float = 0f,
     val autoPlay: Boolean = false,
     val keepShuffle: Boolean = false,
     val duckOnFocusLoss: Boolean = true,
@@ -107,6 +128,8 @@ data class AppSettings(
     /** AutoEq headphone model ("" = no correction) and its parametric profile, see AutoEq.kt. */
     val autoEqName: String = "",
     val autoEqProfile: String = "",
+    val autoEqEnabled: Boolean = true,
+    val autoEqTarget: String = "NEUTRAL",
     /** Folders (SAF tree URIs, one per line) scanned for APE, WavPack and DSD files. */
     val extraFolders: List<String> = emptyList(),
 )
@@ -126,11 +149,18 @@ class SettingsStore(private val context: Context, scope: CoroutineScope) {
         val seeAll = booleanPreferencesKey("see_all")
         val songSort = stringPreferencesKey("song_sort")
         val albumSort = stringPreferencesKey("album_sort")
+        val albumSongSort = stringPreferencesKey("album_song_sort")
+        val artistSongSort = stringPreferencesKey("artist_song_sort")
+        val artistAlbumSort = stringPreferencesKey("artist_album_sort")
+        val playlistSort = stringPreferencesKey("playlist_sort")
+        val playlistsGrid = booleanPreferencesKey("playlists_grid")
         val artistSort = stringPreferencesKey("artist_sort")
         val albumsGrid = booleanPreferencesKey("albums_grid")
         val artistsGrid = booleanPreferencesKey("artists_grid")
         val multiArtists = booleanPreferencesKey("multi_artists")
         val artistSep = stringPreferencesKey("artist_sep")
+        val artistWords = stringPreferencesKey("artist_words")
+        val genreWords = stringPreferencesKey("genre_words")
         val multiGenres = booleanPreferencesKey("multi_genres")
         val genreSep = stringPreferencesKey("genre_sep")
         val showAlbumArtist = booleanPreferencesKey("show_album_artist")
@@ -152,6 +182,7 @@ class SettingsStore(private val context: Context, scope: CoroutineScope) {
         val castResume = booleanPreferencesKey("cast_resume")
         val rgMode = intPreferencesKey("rg_mode")
         val rgPre = floatPreferencesKey("rg_preamp")
+        val rgPreUntagged = floatPreferencesKey("rg_preamp_untagged")
         val autoPlay = booleanPreferencesKey("auto_play")
         val keepShuffle = booleanPreferencesKey("keep_shuffle")
         val duck = booleanPreferencesKey("duck")
@@ -169,6 +200,8 @@ class SettingsStore(private val context: Context, scope: CoroutineScope) {
         val customDecoder = booleanPreferencesKey("custom_decoder")
         val autoEqName = stringPreferencesKey("autoeq_name")
         val autoEqProfile = stringPreferencesKey("autoeq_profile")
+        val autoEqEnabled = booleanPreferencesKey("autoeq_enabled")
+        val autoEqTarget = stringPreferencesKey("autoeq_target")
         val extraFolders = stringPreferencesKey("extra_folders")
     }
 
@@ -191,11 +224,18 @@ class SettingsStore(private val context: Context, scope: CoroutineScope) {
             showSeeAll = p[K.seeAll] ?: d.showSeeAll,
             songSort = SortOrder.decode(p[K.songSort]),
             albumSort = SortOrder.decode(p[K.albumSort]),
+            albumSongSort = p[K.albumSongSort]?.let(SortOrder::decode) ?: d.albumSongSort,
+            artistSongSort = p[K.artistSongSort]?.let(SortOrder::decode) ?: d.artistSongSort,
+            artistAlbumSort = p[K.artistAlbumSort]?.let(SortOrder::decode) ?: d.artistAlbumSort,
+            playlistSort = SortOrder.decode(p[K.playlistSort]),
+            playlistsGrid = p[K.playlistsGrid] ?: d.playlistsGrid,
             artistSort = SortOrder.decode(p[K.artistSort]),
             albumsGrid = p[K.albumsGrid] ?: d.albumsGrid,
             artistsGrid = p[K.artistsGrid] ?: d.artistsGrid,
             multipleArtists = p[K.multiArtists] ?: d.multipleArtists,
             artistSeparators = p[K.artistSep] ?: d.artistSeparators,
+            artistWords = p[K.artistWords] ?: d.artistWords,
+            genreWords = p[K.genreWords] ?: d.genreWords,
             multipleGenres = p[K.multiGenres] ?: d.multipleGenres,
             genreSeparators = p[K.genreSep] ?: d.genreSeparators,
             showAlbumArtist = p[K.showAlbumArtist] ?: d.showAlbumArtist,
@@ -217,6 +257,7 @@ class SettingsStore(private val context: Context, scope: CoroutineScope) {
             castResumeOnPhone = p[K.castResume] ?: d.castResumeOnPhone,
             replayGainMode = p[K.rgMode] ?: d.replayGainMode,
             replayGainPreamp = p[K.rgPre] ?: d.replayGainPreamp,
+            replayGainPreampUntagged = p[K.rgPreUntagged] ?: d.replayGainPreampUntagged,
             autoPlay = p[K.autoPlay] ?: d.autoPlay,
             keepShuffle = p[K.keepShuffle] ?: d.keepShuffle,
             duckOnFocusLoss = p[K.duck] ?: d.duckOnFocusLoss,
@@ -234,6 +275,8 @@ class SettingsStore(private val context: Context, scope: CoroutineScope) {
             customDecoder = p[K.customDecoder] ?: d.customDecoder,
             autoEqName = p[K.autoEqName] ?: d.autoEqName,
             autoEqProfile = p[K.autoEqProfile] ?: d.autoEqProfile,
+            autoEqEnabled = p[K.autoEqEnabled] ?: d.autoEqEnabled,
+            autoEqTarget = p[K.autoEqTarget] ?: d.autoEqTarget,
             extraFolders = p[K.extraFolders]?.split('\n')?.filter { it.isNotBlank() } ?: d.extraFolders,
         )
     }
@@ -257,11 +300,18 @@ class SettingsStore(private val context: Context, scope: CoroutineScope) {
     fun setShowSeeAll(v: Boolean) = set(K.seeAll, v)
     fun setSongSort(v: SortOrder) = set(K.songSort, v.encode())
     fun setAlbumSort(v: SortOrder) = set(K.albumSort, v.encode())
+    fun setAlbumSongSort(v: SortOrder) = set(K.albumSongSort, v.encode())
+    fun setArtistSongSort(v: SortOrder) = set(K.artistSongSort, v.encode())
+    fun setArtistAlbumSort(v: SortOrder) = set(K.artistAlbumSort, v.encode())
+    fun setPlaylistSort(v: SortOrder) = set(K.playlistSort, v.encode())
+    fun setPlaylistsGrid(v: Boolean) = set(K.playlistsGrid, v)
     fun setArtistSort(v: SortOrder) = set(K.artistSort, v.encode())
     fun setAlbumsGrid(v: Boolean) = set(K.albumsGrid, v)
     fun setArtistsGrid(v: Boolean) = set(K.artistsGrid, v)
     fun setMultipleArtists(v: Boolean) = set(K.multiArtists, v)
     fun setArtistSeparators(v: String) = set(K.artistSep, v)
+    fun setArtistWords(v: String) = set(K.artistWords, v)
+    fun setGenreWords(v: String) = set(K.genreWords, v)
     fun setMultipleGenres(v: Boolean) = set(K.multiGenres, v)
     fun setGenreSeparators(v: String) = set(K.genreSep, v)
     fun setShowAlbumArtist(v: Boolean) = set(K.showAlbumArtist, v)
@@ -283,6 +333,7 @@ class SettingsStore(private val context: Context, scope: CoroutineScope) {
     fun setCastResumeOnPhone(v: Boolean) = set(K.castResume, v)
     fun setReplayGainMode(v: Int) = set(K.rgMode, v)
     fun setReplayGainPreamp(v: Float) = set(K.rgPre, v)
+    fun setReplayGainPreampUntagged(v: Float) = set(K.rgPreUntagged, v)
     fun setAutoPlay(v: Boolean) = set(K.autoPlay, v)
     fun setKeepShuffle(v: Boolean) = set(K.keepShuffle, v)
     fun setDuck(v: Boolean) = set(K.duck, v)
@@ -299,6 +350,8 @@ class SettingsStore(private val context: Context, scope: CoroutineScope) {
     fun setBackupFrequency(v: Int) = set(K.backupFreq, v)
     fun setCustomDecoder(v: Boolean) = set(K.customDecoder, v)
     fun setExtraFolders(v: List<String>) = set(K.extraFolders, v.joinToString("\n"))
+    fun setAutoEqEnabled(v: Boolean) = set(K.autoEqEnabled, v)
+    fun setAutoEqTarget(v: String) = set(K.autoEqTarget, v)
     fun setAutoEq(name: String, profile: String) {
         ioScope.launch { context.dataStore.edit { it[K.autoEqName] = name; it[K.autoEqProfile] = profile } }
     }

@@ -28,6 +28,7 @@ object Routes {
     fun list(kind: String) = "list/$kind"
     fun settings(page: String) = "settings/$page"
     fun tagEditor(id: Long) = "tags/$id"
+    fun albumTagEditor(id: Long) = "albumtags/$id"
     fun lyrics(id: Long) = "lyrics/$id"
 }
 
@@ -51,6 +52,15 @@ class UiActions(
     var addToPlaylist by mutableStateOf<List<Song>?>(null)
     var details by mutableStateOf<Song?>(null)
     var deleteSongs by mutableStateOf<List<Song>?>(null)
+    /** Songs picked in selection mode (long-press a song), and the list they were picked from ("Select all"). */
+    val selection = androidx.compose.runtime.mutableStateListOf<Song>()
+    var selectionPool by mutableStateOf<List<Song>>(emptyList())
+    var selectionRoute: String? = null
+    fun toggleSelect(song: Song, pool: List<Song>) {
+        if (selection.isEmpty()) selectionRoute = nav.currentBackStackEntry?.id
+        selectionPool = pool
+        if (selection.any { it.id == song.id }) selection.removeAll { it.id == song.id } else selection.add(song)
+    }
     /** Album whose cover is being fetched from the Cover Art Archive. */
     var fetchCoverFor by mutableStateOf<app.musicplayer.data.Album?>(null)
     var playerExpanded by mutableStateOf(false)

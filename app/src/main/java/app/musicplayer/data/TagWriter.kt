@@ -23,10 +23,10 @@ object TagWriter {
     class CoverEdit(val bytes: ByteArray?)
 
     val FIELDS = linkedMapOf(
-        "Title" to FieldKey.TITLE, "Artist" to FieldKey.ARTIST, "Album" to FieldKey.ALBUM,
-        "Album artist" to FieldKey.ALBUM_ARTIST, "Genre" to FieldKey.GENRE, "Year" to FieldKey.YEAR,
+        "Title" to FieldKey.TITLE, "Album" to FieldKey.ALBUM, "Artist" to FieldKey.ARTIST,
+        "Album artist" to FieldKey.ALBUM_ARTIST, "Composer" to FieldKey.COMPOSER, "Genre" to FieldKey.GENRE, "Year" to FieldKey.YEAR,
         "Track number" to FieldKey.TRACK, "Track total" to FieldKey.TRACK_TOTAL,
-        "Disc number" to FieldKey.DISC_NO, "Disc total" to FieldKey.DISC_TOTAL, "Composer" to FieldKey.COMPOSER,
+        "Disc number" to FieldKey.DISC_NO, "Disc total" to FieldKey.DISC_TOTAL,
     )
 
     private fun copyToCache(ctx: Context, song: Song): File {

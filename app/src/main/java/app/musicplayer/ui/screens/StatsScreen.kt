@@ -1,5 +1,6 @@
 package app.musicplayer.ui.screens
 
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -139,14 +140,37 @@ fun StatsScreen() {
                 }
             }
             Spacer(Modifier.height(10.dp))
+            SessionsCard(st)
+            Spacer(Modifier.height(10.dp))
             HeatCard(st.heat, rangeLabel)
         }
         if (st.topSongs.isNotEmpty()) item {
             RankCard("Top songs", st.topSongs.map { Triple(it.first.artUri as Any?, it.first.title, it.first.artist) to it.second }) { i -> app.player.play(st.topSongs.map { it.first }, i) }
         }
         if (st.topAlbums.isNotEmpty()) item {
-            RankCard("Top albums", st.topAlbums.map { Triple(it.first.artUri as Any?, it.first.title, it.first.artist) to it.second }) { i -> actions.openAlbum(st.topAlbums[i].first.id) }
+            Spacer(Modifier.height(10.dp))
+            Surface(shape = RoundedCornerShape(23.dp), color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(vertical = 17.dp)) {
+                    Text("Top albums", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(horizontal = 17.dp))
+                    Spacer(Modifier.height(13.dp))
+                    androidx.compose.foundation.lazy.LazyRow(contentPadding = PaddingValues(horizontal = 17.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        items(st.topAlbums.size) { i ->
+                            val (al, plays) = st.topAlbums[i]
+                            Column(Modifier.width(150.dp).clickable { actions.openAlbum(al.id) }) {
+                                Box {
+                                    Artwork(al.artUri, Modifier.size(150.dp), RoundedCornerShape(22.dp))
+                                    Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.85f), modifier = Modifier.align(Alignment.BottomStart).padding(10.dp).size(40.dp),
+                                        onClick = { app.player.play(al.songs) }) { Icon(Icons.Default.PlayArrow, "Play", Modifier.padding(8.dp)) }
+                                }
+                                Text(al.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
+                                Text("$plays ${if (plays == 1) "play" else "plays"}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                }
+            }
         }
+        if (st.genres.isNotEmpty()) item { GenresCard(st.genres) }
         if (st.topArtists.isNotEmpty()) item {
             RankCard("Top artists", st.topArtists.map { Triple(lib.artist(it.first)?.artUri as Any?, it.first, "") to it.second }) { i -> actions.openArtist(st.topArtists[i].first) }
         }
@@ -204,6 +228,58 @@ private fun RankCard(title: String, rows: List<Pair<Triple<Any?, String, String>
                             if (t.third.isNotEmpty()) Text(t.third, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
                         }
                         Text("$plays", fontFamily = MonoFamily, color = MaterialTheme.colorScheme.primary)
+                    }
+                }
+            }
+        }
+    }
+}
+
+
+private fun shortDuration(ms: Long): String { val m = ms / 60_000; return if (m >= 60) "${m / 60}h ${m % 60}m" else "${m}m" }
+
+@Composable
+private fun SessionsCard(st: Insights.Stats) {
+    Surface(shape = RoundedCornerShape(23.dp), color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(20.dp)) {
+            Text("Sessions", style = MaterialTheme.typography.titleLarge)
+            Spacer(Modifier.height(16.dp))
+            Row(Modifier.height(androidx.compose.foundation.layout.IntrinsicSize.Min)) {
+                listOf("${st.sessions}" to "total", shortDuration(st.avgSessionMs) to "avg length", shortDuration(st.longestSessionMs) to "longest").forEachIndexed { i, (v, l) ->
+                    if (i > 0) Box(Modifier.padding(horizontal = 12.dp).width(1.dp).fillMaxHeight().background(MaterialTheme.colorScheme.outlineVariant))
+                    Column(Modifier.weight(1f)) {
+                        Text(v, style = MaterialTheme.typography.headlineLarge.copy(fontWeight = FontWeight.Bold))
+                        Text(l, style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun GenresCard(genres: List<Pair<String, Int>>) {
+    val colors = listOf(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.tertiary, MaterialTheme.colorScheme.secondary, MaterialTheme.colorScheme.inversePrimary)
+    val track = MaterialTheme.colorScheme.surfaceContainerHighest
+    Spacer(Modifier.height(10.dp))
+    Surface(shape = RoundedCornerShape(23.dp), color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(vertical = 20.dp)) {
+            Text("Genres", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(horizontal = 20.dp))
+            Spacer(Modifier.height(16.dp))
+            androidx.compose.foundation.lazy.LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+                items(genres.size) { i ->
+                    val (name, pct) = genres[i]
+                    val c = colors[i % colors.size]
+                    Column(Modifier.width(80.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Box(Modifier.size(80.dp), contentAlignment = Alignment.Center) {
+                            androidx.compose.foundation.Canvas(Modifier.fillMaxSize().padding(4.dp)) {
+                                val w = 9.dp.toPx()
+                                drawArc(track, 0f, 360f, false, style = androidx.compose.ui.graphics.drawscope.Stroke(w))
+                                drawArc(c, -90f, 360f * pct / 100f, false, style = androidx.compose.ui.graphics.drawscope.Stroke(w, cap = androidx.compose.ui.graphics.StrokeCap.Round))
+                            }
+                            Text("$pct", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
+                        }
+                        Text(name, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
                     }
                 }
             }

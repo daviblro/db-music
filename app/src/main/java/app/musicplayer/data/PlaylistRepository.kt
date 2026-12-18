@@ -59,6 +59,41 @@ class PlaylistRepository(
 
     suspend fun delete(id: Long) { dao.clearPlaylist(id); dao.deletePlaylist(id) }
 
+    data class External(val id: Long, val name: String, val count: Int)
+
+    /** Playlists other apps saved in MediaStore ("External playlist"). */
+    @Suppress("DEPRECATION")
+    suspend fun externalPlaylists(): List<External> = withContext(Dispatchers.IO) {
+        runCatching {
+            val out = mutableListOf<External>()
+            context.contentResolver.query(android.provider.MediaStore.Audio.Playlists.EXTERNAL_CONTENT_URI,
+                arrayOf(android.provider.MediaStore.Audio.Playlists._ID, android.provider.MediaStore.Audio.Playlists.NAME), null, null,
+                android.provider.MediaStore.Audio.Playlists.NAME)?.use { c ->
+                while (c.moveToNext()) {
+                    val id = c.getLong(0)
+                    out += External(id, c.getString(1) ?: "Playlist", externalMembers(id).size)
+                }
+            }
+            out
+        }.getOrDefault(emptyList())
+    }
+
+    @Suppress("DEPRECATION")
+    private fun externalMembers(id: Long): List<Long> {
+        val ids = mutableListOf<Long>()
+        context.contentResolver.query(android.provider.MediaStore.Audio.Playlists.Members.getContentUri("external", id),
+            arrayOf(android.provider.MediaStore.Audio.Playlists.Members.AUDIO_ID), null, null,
+            android.provider.MediaStore.Audio.Playlists.Members.PLAY_ORDER)?.use { c -> while (c.moveToNext()) ids += c.getLong(0) }
+        return ids
+    }
+
+    /** Copies a MediaStore playlist into the app's playlists. Returns the new id and the number of missing songs. */
+    suspend fun importExternal(e: External, lib: Library): Pair<Long, Int> = withContext(Dispatchers.IO) {
+        val members = runCatching { externalMembers(e.id) }.getOrDefault(emptyList())
+        val songs = members.mapNotNull { lib.byId[it] }
+        create(e.name, songs) to (members.size - songs.size)
+    }
+
     /** Imports an .m3u/.m3u8 file, matching entries against library paths / file names. */
     suspend fun importM3u(uri: Uri, lib: Library): Pair<Long, Int>? = withContext(Dispatchers.IO) {
         val text = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } ?: return@withContext null
