@@ -28,7 +28,7 @@ data class Song(
 ) {
     val uri: Uri get() = if (docUri.isNotEmpty()) Uri.parse(docUri) else ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id)
     val isDocument: Boolean get() = docUri.isNotEmpty()
-    val artUri: Uri get() = albumArtUri(albumId)
+    val artUri: Uri get() = SongArt.uri(this)
     val folder: String get() = path.substringBeforeLast('/', "")
     val fileName: String get() = path.substringAfterLast('/')
     val trackNumber: Int get() = if (track >= 1000) track % 1000 else track

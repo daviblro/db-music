@@ -33,6 +33,7 @@ class App : Application(), SingletonImageLoader.Factory {
         super.onCreate()
         instance = this
         app.musicplayer.data.CoverStore.init(this)
+        app.musicplayer.data.SongArt.init(packageName)
     }
 
     override fun newImageLoader(context: PlatformContext): ImageLoader =

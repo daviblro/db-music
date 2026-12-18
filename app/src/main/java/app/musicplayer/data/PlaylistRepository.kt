@@ -62,7 +62,7 @@ class PlaylistRepository(
     /** Imports an .m3u/.m3u8 file, matching entries against library paths / file names. */
     suspend fun importM3u(uri: Uri, lib: Library): Pair<Long, Int>? = withContext(Dispatchers.IO) {
         val text = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } ?: return@withContext null
-        val name = uri.lastPathSegment?.substringAfterLast('/')?.substringBeforeLast('.') ?: "Imported playlist"
+        val name = displayName(uri)?.substringBeforeLast('.')?.trim()?.takeIf { it.isNotEmpty() } ?: "Imported playlist"
         val entries = text.lines().map { it.trim() }.filter { it.isNotEmpty() && !it.startsWith("#") }
         val byPath = lib.songs.associateBy { it.path }
         val byName = lib.songs.associateBy { it.fileName.lowercase() }
@@ -70,6 +70,15 @@ class PlaylistRepository(
         val id = create(name, matched)
         id to (entries.size - matched.size)
     }
+
+    /** The file's name as the provider reports it; a document URI's last segment is often an id such as "msf:1234". */
+    private fun displayName(uri: Uri): String? =
+        runCatching {
+            context.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                if (c.moveToFirst()) c.getString(0) else null
+            }
+        }.getOrNull()?.takeIf { it.isNotBlank() }
+            ?: uri.lastPathSegment?.substringAfterLast('/')?.substringAfterLast(':')
 
     suspend fun exportM3u(p: Playlist, target: Uri) = withContext(Dispatchers.IO) {
         context.contentResolver.openOutputStream(target)?.bufferedWriter()?.use { w ->
