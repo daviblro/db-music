@@ -82,6 +82,8 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -337,11 +339,36 @@ fun MiniPlayer() {
     val pos by app.player.position.collectAsState()
     val settings by app.settings.state.collectAsState()
     val song = ps.current
+    val scope = rememberCoroutineScope()
+    // Drag down: follows the finger; let go past half its height and playback stops and the queue clears.
+    val dragY = remember { androidx.compose.animation.core.Animatable(0f) }
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainer,
         shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
         modifier = Modifier.fillMaxWidth()
-            .pointerInput(Unit) { detectVerticalDragGestures { _, dy -> if (dy < -12) actions.playerExpanded = true } }
+            .offset { androidx.compose.ui.unit.IntOffset(0, dragY.value.toInt()) }
+            .graphicsLayer { alpha = 1f - (dragY.value / size.height.coerceAtLeast(1f)).coerceIn(0f, 0.7f) }
+            .pointerInput(Unit) {
+                var total = 0f
+                detectVerticalDragGestures(
+                    onDragStart = { total = 0f },
+                    onDragEnd = {
+                        val h = size.height.toFloat()
+                        scope.launch {
+                            if (dragY.value > h * 0.5f) {
+                                dragY.animateTo(h * 1.5f, androidx.compose.animation.core.tween(160))
+                                app.player.dismiss()
+                            } else dragY.animateTo(0f)
+                        }
+                    },
+                    onDragCancel = { scope.launch { dragY.animateTo(0f) } },
+                ) { change, dy ->
+                    total += dy
+                    if (dragY.value == 0f && total < -12) { actions.playerExpanded = true; return@detectVerticalDragGestures }
+                    change.consume()
+                    scope.launch { dragY.snapTo((dragY.value + dy).coerceAtLeast(0f)) }
+                }
+            }
             .clickable { actions.playerExpanded = true },
     ) {
         Column {

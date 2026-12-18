@@ -26,6 +26,9 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material.icons.outlined.FolderOff
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
@@ -108,6 +111,7 @@ fun PlaylistsScreen() {
     var fabMenu by remember { mutableStateOf(false) }
     var menuFor by remember { mutableStateOf<Playlist?>(null) }
     var external by remember { mutableStateOf(false) }
+    var fromFolder by remember { mutableStateOf(false) }
     val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) scope.launch {
             actions.toast("Importing songs...")
@@ -145,6 +149,7 @@ fun PlaylistsScreen() {
             DropdownMenu(fabMenu, { fabMenu = false }) {
                 DropdownMenuItem(text = { Text("External playlist") }, leadingIcon = { Icon(Icons.Outlined.LibraryMusic, null) }, onClick = { fabMenu = false; external = true })
                 DropdownMenuItem(text = { Text("Import playlist(.m3u file)") }, leadingIcon = { Icon(Icons.Outlined.FileOpen, null) }, onClick = { fabMenu = false; importer.launch(arrayOf("audio/x-mpegurl", "audio/mpegurl", "application/vnd.apple.mpegurl", "*/*")) })
+                DropdownMenuItem(text = { Text("Playlist from folder") }, leadingIcon = { Icon(Icons.Outlined.FolderOpen, null) }, onClick = { fabMenu = false; fromFolder = true })
                 DropdownMenuItem(text = { Text("Create playlist") }, leadingIcon = { Icon(Icons.AutoMirrored.Filled.PlaylistAdd, null) }, onClick = { fabMenu = false; actions.createPlaylistWith = emptyList() })
             }
         }
@@ -153,6 +158,7 @@ fun PlaylistsScreen() {
     var deleteFor by remember { mutableStateOf<Playlist?>(null) }
     var artFor by remember { mutableStateOf<Playlist?>(null) }
     var saveFor by remember { mutableStateOf<Playlist?>(null) }
+    var followFor by remember { mutableStateOf<Playlist?>(null) }
     val pickArt = rememberArtworkPicker { bytes -> artFor?.let { CoverStore.setCustom("playlist:${it.id}", bytes); actions.toast("Artwork saved") } }
     val exporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("audio/x-mpegurl")) { uri ->
         val pl = saveFor
@@ -160,7 +166,7 @@ fun PlaylistsScreen() {
     }
     menuFor?.let { pl ->
         PlaylistMenu(pl, onDismiss = { menuFor = null }, onDelete = { deleteFor = pl }, onArtwork = { artFor = pl; pickArt() },
-            onSave = { saveFor = pl; savePlaylist(pl, exporter::launch, actions::toast) })
+            onSave = { saveFor = pl; savePlaylist(pl, exporter::launch, actions::toast) }, onFollow = { followFor = pl })
     }
     deleteFor?.let { pl ->
         AlertDialog(
@@ -171,6 +177,75 @@ fun PlaylistsScreen() {
         )
     }
     if (external) ExternalPlaylistsDialog { external = false }
+    if (fromFolder) FollowFolderDialog(null) { fromFolder = false }
+    followFor?.let { pl -> FollowFolderDialog(pl) { followFor = null } }
+}
+
+/** "N Songs", plus the folder a following playlist tracks. */
+private fun Playlist.subtitle(): String =
+    "${songs.size} ${if (songs.size == 1) "Song" else "Songs"}" + (folder?.let { " · ${it.substringAfterLast('/')}" } ?: "")
+
+/**
+ * Makes a playlist follow a folder (or creates one that does, when [pl] is null). Its songs then track
+ * the folder: added, removed or edited files update the playlist on the next library scan.
+ */
+@Composable
+private fun FollowFolderDialog(pl: Playlist?, onDismiss: () -> Unit) {
+    val app = App.instance
+    val actions = LocalActions.current
+    val lib by app.repository.library.collectAsState()
+    val choices = remember(lib) { PlaylistRepository.folderChoices(lib) }
+    val root = remember { android.os.Environment.getExternalStorageDirectory().path }
+    fun label(p: String) = p.removePrefix(root).trimStart('/').ifEmpty { "Every folder on the device" }
+    var picked by remember { mutableStateOf(pl?.folder) }
+    var sub by remember { mutableStateOf(pl?.subfolders ?: true) }
+    var name by remember { mutableStateOf("") }
+    val count = picked?.let { p -> lib.songs.count { PlaylistRepository.inFolder(it, p, sub) } }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (pl == null) "Playlist from folder" else "Follow a folder") },
+        text = {
+            Column {
+                if (pl == null) androidx.compose.material3.OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true,
+                    placeholder = { Text(picked?.substringAfterLast('/') ?: "Playlist") }, modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp))
+                Text(
+                    "Songs added to, removed from or edited in the folder update the playlist automatically." +
+                        if (pl != null && pl.songs.isNotEmpty()) " Songs that aren't in the folder will be removed from it." else "",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (choices.isEmpty()) Text("No folders found", Modifier.padding(vertical = 16.dp))
+                androidx.compose.foundation.lazy.LazyColumn(Modifier.padding(top = 8.dp).heightIn(max = 300.dp)) {
+                    items(choices.size) { i ->
+                        val p = choices[i]
+                        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { picked = p }.padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                            androidx.compose.material3.RadioButton(selected = picked == p, onClick = { picked = p })
+                            Column(Modifier.weight(1f)) {
+                                Text(if (p == root) "Internal storage" else p.substringAfterLast('/'), style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(label(p), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                }
+                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { sub = !sub }.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    androidx.compose.material3.Checkbox(sub, { sub = it })
+                    Text("Include subfolders", Modifier.weight(1f))
+                    count?.let { Text("$it ${if (it == 1) "song" else "songs"}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = picked != null, onClick = {
+                val p = picked ?: return@TextButton
+                app.scope.launch {
+                    val id = pl?.id ?: app.playlists.create(name.trim().ifEmpty { p.substringAfterLast('/').ifEmpty { "Playlist" } })
+                    app.playlists.follow(id, p, sub)
+                }
+                actions.toast(if (pl == null) "Playlist created" else "Following ${p.substringAfterLast('/')}")
+                onDismiss()
+            }) { Text(if (pl == null) "Create" else "Follow") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
 }
 
 @Composable
@@ -195,7 +270,7 @@ private fun PlaylistGridCard(pl: Playlist, onMenu: () -> Unit) {
                 modifier = Modifier.align(Alignment.BottomStart).padding(12.dp).size(48.dp)) { Icon(Icons.Default.PlayArrow, "Play", Modifier.padding(12.dp)) }
         }
         Text(pl.name, style = MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 8.dp))
-        Text("${pl.songs.size} ${if (pl.songs.size == 1) "Song" else "Songs"}", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(pl.subtitle(), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -208,7 +283,7 @@ private fun PlaylistListRow(pl: Playlist, onMenu: () -> Unit) {
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
             Text(pl.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text("${pl.songs.size} ${if (pl.songs.size == 1) "Song" else "Songs"}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(pl.subtitle(), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         IconButton(onClick = onMenu) { Icon(Icons.Default.MoreVert, "More options") }
     }
@@ -216,13 +291,13 @@ private fun PlaylistListRow(pl: Playlist, onMenu: () -> Unit) {
 
 /** The playlist's sheet: Play next, Play, Add to queue, Add to playlist, Pin to home, Choose artwork, Rename, Save as file, Delete playlist. */
 @Composable
-private fun PlaylistMenu(pl: Playlist, onDismiss: () -> Unit, onDelete: () -> Unit, onArtwork: () -> Unit, onSave: () -> Unit) {
+private fun PlaylistMenu(pl: Playlist, onDismiss: () -> Unit, onDelete: () -> Unit, onArtwork: () -> Unit, onSave: () -> Unit, onFollow: () -> Unit) {
     val app = App.instance
     val actions = LocalActions.current
     val n = pl.songs.size
     MenuSheet(
         onDismiss = onDismiss,
-        header = { SheetHeader(pl.name, "$n ${if (n == 1) "Song" else "Songs"}", pl.artUri) },
+        header = { SheetHeader(pl.name, pl.subtitle(), pl.artUri) },
         groups = listOf(
             listOf(
                 MenuItem(Icons.Outlined.Redo, "Play next") { app.player.playNext(pl.songs); actions.toast("Added $n songs to the playing queue.") },
@@ -236,6 +311,12 @@ private fun PlaylistMenu(pl: Playlist, onDismiss: () -> Unit, onDelete: () -> Un
                 if (CoverStore.customUri("playlist:${pl.id}") != null) MenuItem(Icons.Outlined.Image, "Remove artwork") { CoverStore.removeCustom("playlist:${pl.id}") } else null,
                 MenuItem(Icons.Outlined.DriveFileRenameOutline, "Rename") { actions.playlistMenu = pl },
                 MenuItem(Icons.Outlined.Save, "Save as file") { onSave() },
+            ),
+            listOfNotNull(
+                MenuItem(Icons.Outlined.FolderOpen, if (pl.folder == null) "Follow a folder" else "Change folder") { onFollow() },
+                if (pl.folder != null) MenuItem(Icons.Outlined.FolderOff, "Stop following folder") {
+                    app.scope.launch { app.playlists.unfollow(pl.id) }; actions.toast("Stopped following ${pl.folder.substringAfterLast('/')}")
+                } else null,
             ),
             listOf(MenuItem(Icons.Default.Delete, "Delete playlist") { onDelete() }),
         ),

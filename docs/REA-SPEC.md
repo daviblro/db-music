@@ -25,7 +25,8 @@ and drives the feature list below.
 * **Main shell**: rounded pill search bar on top (hamburger · "Search your music" · cast icon);
   bottom NavigationBar with 5 tabs: Home, Albums, Songs, Playlists, Artists (label only on
   selected tab, pill indicator). Mini player docked above the nav bar (art, title, artist,
-  play/pause, thin progress line at bottom edge). Navigation drawer.
+  play/pause, thin progress line at bottom edge; swipe up opens the player, swipe down past half its
+  height stops playback and clears the queue — a clone addition). Navigation drawer.
 * **Drawer**: hero header (current song art blurred background, art + title + artist), rows
   Library (count), Folders (count), Playing queue (count), Equalizer, Listening stats,
   Scan media, Settings; footer "Buy … Music+" card (omitted here — everything unlocked).
@@ -40,6 +41,9 @@ and drives the feature list below.
 * **Songs**: sort pill + shuffle; rows with 56dp rounded art, title, "artist · mm:ss", ⋮.
   Now-playing row highlighted with accent title + animated bars.
 * **Playlists**: empty state ("No playlists found" + hint) + FAB "+" (create / import m3u).
+  Clone addition: a playlist can follow a folder (FAB "Playlist from folder", or "Follow a folder" /
+  "Stop following folder" in its menu; optional subfolders). On every library rescan the songs still in
+  the folder keep their order, ones that left are dropped and new ones are appended by path.
 * **Song menu (bottom sheet)**: header (art, title, "artist · album", heart) then grouped
   cards: [Play next, Add to queue, Add to playlist, Pin to home] [Go to album, Go to artist,
   Go to album artist, Go to folder] [Tag editor, Edit lyrics] [Blacklist, Details, Share,

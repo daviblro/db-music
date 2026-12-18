@@ -10,6 +10,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); ver
 
 ## Unreleased
 
+### Added
+
+- **Mini player:** swipe it down to stop playback and clear the queue, so it goes away.
+- **Playlists:** a playlist can follow a folder, so songs added to, removed from or edited in that folder update it
+  automatically. Use **Playlists › + › Playlist from folder**, or **Follow a folder** in a playlist's menu. Backups
+  keep the link.
+
 ## [0.1.4] - 2026-12-18
 
 ### Changed

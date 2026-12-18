@@ -209,6 +209,9 @@ class PlayerConnection(
     fun move(from: Int, to: Int) = withController { it.moveMediaItem(from, to) }
     fun clearQueue() = withController { it.clearMediaItems() }
 
+    /** Swipe-down on the mini player: stop, empty the queue (and the saved one) so the player goes away. */
+    fun dismiss() = withController { it.stop(); it.clearMediaItems() }
+
     fun setSpeedPitch(speed: Float, pitch: Float) {
         settings.setSpeed(speed); settings.setPitch(pitch)
     }

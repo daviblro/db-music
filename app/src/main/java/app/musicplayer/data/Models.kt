@@ -62,7 +62,11 @@ data class Folder(val path: String, val songs: List<Song>) {
     val name: String get() = path.substringAfterLast('/')
 }
 
-data class Playlist(val id: Long, val name: String, val songs: List<Song>, val created: Long) {
+data class Playlist(
+    val id: Long, val name: String, val songs: List<Song>, val created: Long,
+    /** The folder this playlist follows, if any. */
+    val folder: String? = null, val subfolders: Boolean = true,
+) {
     /** Artwork the user chose, else the first song's. */
     val artUri: Any? get() = CoverStore.customUri("playlist:$id") ?: songs.firstOrNull()?.artUri
 }
