@@ -1,0 +1,10 @@
+<resources>
+    <color name="w_bg">#FF1C222A</color>
+    <color name="w_container">#FF2A313B</color>
+    <color name="w_on">#FFE1E2E8</color>
+    <color name="w_on_var">#FFC2C7CF</color>
+    <color name="w_accent">#FFA8C8FF</color>
+    <color name="w_on_accent">#FF0A305F</color>
+    <color name="w_colored_bg">#FF27456E</color>
+    <color name="w_on_colored">#FFD6E3FF</color>
+</resources>

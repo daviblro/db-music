@@ -1,0 +1,314 @@
+package app.musicplayer.ui
+
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Album
+import androidx.compose.material.icons.filled.Cast
+import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material.icons.automirrored.filled.QueueMusic
+import androidx.compose.material.icons.filled.Category
+import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.outlined.Album
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.MusicNote
+import androidx.compose.material.icons.outlined.Category
+import androidx.compose.material.icons.outlined.Groups
+import androidx.compose.material.icons.outlined.InterpreterMode
+import androidx.compose.material.icons.filled.InterpreterMode
+import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberDrawerState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.navigation.NavType
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
+import app.musicplayer.data.Song
+import app.musicplayer.data.Insights
+import app.musicplayer.App
+import app.musicplayer.data.BottomTab
+import app.musicplayer.ui.components.Artwork
+import app.musicplayer.ui.player.NowPlayingScreen
+import app.musicplayer.ui.player.PlayerSheets
+import app.musicplayer.ui.screens.AlbumDetailScreen
+import app.musicplayer.ui.screens.AlbumsScreen
+import app.musicplayer.ui.screens.ArtistDetailScreen
+import app.musicplayer.ui.screens.ArtistsScreen
+import app.musicplayer.ui.screens.EqualizerScreen
+import app.musicplayer.ui.screens.FolderScreen
+import app.musicplayer.ui.screens.FoldersScreen
+import app.musicplayer.ui.screens.GenreDetailScreen
+import app.musicplayer.ui.screens.GenresScreen
+import app.musicplayer.ui.screens.HomeScreen
+import app.musicplayer.ui.screens.LibraryMenus
+import app.musicplayer.ui.screens.LyricsEditorScreen
+import app.musicplayer.ui.screens.PlaylistDetailScreen
+import app.musicplayer.ui.screens.PlaylistsScreen
+import app.musicplayer.ui.screens.SearchScreen
+import app.musicplayer.ui.screens.SongListScreen
+import app.musicplayer.ui.screens.SongsScreen
+import app.musicplayer.ui.screens.StatsScreen
+import app.musicplayer.ui.screens.TagEditorScreen
+import app.musicplayer.ui.settings.AboutScreen
+import app.musicplayer.ui.settings.SettingsPage
+import app.musicplayer.ui.settings.SettingsScreen
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+
+data class TabSpec(val tab: BottomTab, val route: String, val icon: ImageVector, val selectedIcon: ImageVector)
+
+val TAB_SPECS = listOf(
+    TabSpec(BottomTab.HOME, Routes.HOME, Icons.Outlined.Home, Icons.Filled.Home),
+    TabSpec(BottomTab.ALBUMS, Routes.ALBUMS, Icons.Outlined.Album, Icons.Filled.Album),
+    TabSpec(BottomTab.SONGS, Routes.SONGS, Icons.Outlined.MusicNote, Icons.Filled.MusicNote),
+    TabSpec(BottomTab.PLAYLISTS, Routes.PLAYLISTS, Icons.AutoMirrored.Filled.QueueMusic, Icons.AutoMirrored.Filled.QueueMusic),
+    TabSpec(BottomTab.ARTISTS, Routes.ARTISTS, Icons.Outlined.InterpreterMode, Icons.Filled.InterpreterMode),
+    TabSpec(BottomTab.GENRES, Routes.GENRES, Icons.Outlined.Category, Icons.Filled.Category),
+    TabSpec(BottomTab.FOLDERS, Routes.FOLDERS, Icons.Outlined.Folder, Icons.Filled.Folder),
+)
+
+@Composable
+fun AppRoot(openPlayerRequest: Int, externalUri: Uri?, shortcut: Pair<String, Long>? = null) {
+    val app = App.instance
+    val nav = rememberNavController()
+    val snackbar = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+    val actions = remember { UiActions(nav, snackbar, scope) }
+    val settings by app.settings.state.collectAsState()
+    val ps by app.player.state.collectAsState()
+    val drawer = rememberDrawerState(DrawerValue.Closed)
+    val backStack by nav.currentBackStackEntryAsState()
+    val route = backStack?.destination?.route
+    val tabs = TAB_SPECS.filter { it.tab in settings.tabs }.sortedBy { settings.tabs.indexOf(it.tab) }
+    val isTabRoot = tabs.any { it.route == route }
+
+    LaunchedEffect(openPlayerRequest) { if (openPlayerRequest > 0 && ps.current != null) actions.playerExpanded = true }
+    LaunchedEffect(externalUri) { externalUri?.let { app.player.playUri(it); actions.playerExpanded = true } }
+    // launcher shortcuts: Shuffle / Most played / Favorites / Search
+    LaunchedEffect(shortcut) {
+        val kind = shortcut?.first ?: return@LaunchedEffect
+        if (kind == "SEARCH") { actions.navigate(Routes.SEARCH); return@LaunchedEffect }
+        val lib = app.repository.library.first { it.loaded }
+        val songs: List<Song> = when (kind) {
+            "SHUFFLE" -> lib.songs.shuffled()
+            "MOST_PLAYED" -> Insights.mostPlayed(app.events.value, lib, 100).ifEmpty { lib.songs }
+            "FAVORITES" -> app.db.dao().favoriteIds().first().mapNotNull { lib.byId[it] }
+            else -> emptyList()
+        }
+        if (songs.isEmpty()) actions.toast("No songs found") else { app.player.play(songs, 0); actions.playerExpanded = true }
+    }
+    LaunchedEffect(actions.drawerRequest) { if (actions.drawerRequest > 0) drawer.open() }
+
+    CompositionLocalProvider(LocalActions provides actions) {
+        ModalNavigationDrawer(
+            drawerState = drawer,
+            gesturesEnabled = isTabRoot && !actions.playerExpanded,
+            drawerContent = { AppDrawer(onClose = { scope.launch { drawer.close() } }) },
+        ) {
+            Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+                Scaffold(
+                    containerColor = MaterialTheme.colorScheme.background,
+                    contentWindowInsets = WindowInsets(0),
+                    snackbarHost = { SnackbarHost(snackbar) },
+                    topBar = { if (isTabRoot) SearchPill(onMenu = { actions.openDrawer() }) },
+                    bottomBar = {
+                        Column {
+                            if (ps.current != null || ps.externalItem != null) MiniPlayer()
+                            if (isTabRoot) {
+                                NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
+                                    tabs.forEach { t ->
+                                        val selected = route == t.route
+                                        NavigationBarItem(
+                                            selected = selected,
+                                            onClick = {
+                                                if (!selected) nav.navigate(t.route) {
+                                                    popUpTo(nav.graph.startDestinationId) { saveState = true }
+                                                    launchSingleTop = true; restoreState = true
+                                                }
+                                            },
+                                            icon = { Icon(if (selected) t.selectedIcon else t.icon, t.tab.title) },
+                                            label = { Text(t.tab.title, style = MaterialTheme.typography.titleSmall.copy(fontSize = 14.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)) },
+                                            alwaysShowLabel = false,
+                                            colors = NavigationBarItemDefaults.colors(indicatorColor = MaterialTheme.colorScheme.secondaryContainer),
+                                        )
+                                    }
+                                }
+                            } else Spacer(Modifier.windowInsetsPadding(WindowInsets.navigationBars))
+                        }
+                    },
+                ) { pad ->
+                    NavHost(nav, startDestination = tabs.firstOrNull()?.route ?: Routes.HOME, modifier = Modifier.padding(pad)) {
+                        composable(Routes.HOME) { HomeScreen() }
+                        composable(Routes.ALBUMS) { AlbumsScreen() }
+                        composable(Routes.SONGS) { SongsScreen() }
+                        composable(Routes.PLAYLISTS) { PlaylistsScreen() }
+                        composable(Routes.ARTISTS) { ArtistsScreen() }
+                        composable(Routes.GENRES) { GenresScreen() }
+                        composable(Routes.FOLDERS) { FoldersScreen() }
+                        composable(Routes.SEARCH) { SearchScreen() }
+                        composable(Routes.STATS) { StatsScreen() }
+                        composable(Routes.EQUALIZER) { EqualizerScreen() }
+                        composable(Routes.SETTINGS) { SettingsScreen() }
+                        composable(Routes.ABOUT) { AboutScreen() }
+                        composable("settings/{page}") { SettingsPage(it.arguments?.getString("page").orEmpty()) }
+                        composable("album/{id}", listOf(navArgument("id") { type = NavType.LongType })) {
+                            AlbumDetailScreen(it.arguments?.getLong("id") ?: 0)
+                        }
+                        composable("artist/{name}?aa={aa}", listOf(navArgument("aa") { type = NavType.BoolType; defaultValue = false })) {
+                            ArtistDetailScreen(Uri.decode(it.arguments?.getString("name").orEmpty()), it.arguments?.getBoolean("aa") == true)
+                        }
+                        composable("playlist/{id}", listOf(navArgument("id") { type = NavType.LongType })) {
+                            PlaylistDetailScreen(it.arguments?.getLong("id") ?: 0)
+                        }
+                        composable("genre/{name}") { GenreDetailScreen(Uri.decode(it.arguments?.getString("name").orEmpty())) }
+                        composable("folder/{path}") { FolderScreen(Uri.decode(it.arguments?.getString("path").orEmpty())) }
+                        composable("list/{kind}") { SongListScreen(it.arguments?.getString("kind").orEmpty()) }
+                        composable("tags/{id}", listOf(navArgument("id") { type = NavType.LongType })) { TagEditorScreen(it.arguments?.getLong("id") ?: 0) }
+                        composable("lyrics/{id}", listOf(navArgument("id") { type = NavType.LongType })) { LyricsEditorScreen(it.arguments?.getLong("id") ?: 0) }
+                    }
+                }
+
+                AnimatedVisibility(
+                    visible = actions.playerExpanded,
+                    enter = slideInVertically(tween(280)) { it } + fadeIn(),
+                    exit = slideOutVertically(tween(240)) { it } + fadeOut(),
+                ) {
+                    BackHandler { actions.playerExpanded = false }
+                    NowPlayingScreen(onCollapse = { actions.playerExpanded = false })
+                }
+
+                PlayerSheets()
+                LibraryMenus()
+            }
+        }
+    }
+}
+
+@Composable
+fun SearchPill(onMenu: () -> Unit) {
+    val actions = LocalActions.current
+    val ctx = LocalContext.current
+    Surface(
+        shape = RoundedCornerShape(50),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        modifier = Modifier.statusBarsPadding().padding(horizontal = 17.dp, vertical = 7.dp).fillMaxWidth().height(48.dp)
+            .clickable { actions.navigate(Routes.SEARCH) },
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onMenu, modifier = Modifier.padding(start = 3.dp)) { Icon(Icons.Default.Menu, "Open navigation drawer") }
+            Text("Search your music", style = MaterialTheme.typography.titleMedium.copy(fontSize = 16.sp), color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f).padding(start = 3.dp))
+            IconButton(onClick = { openOutputSwitcher(ctx) }, modifier = Modifier.padding(end = 3.dp)) {
+                Icon(Icons.Default.Cast, "Play on…", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+}
+
+/** "Move playback to another speaker": the system media output switcher. */
+fun openOutputSwitcher(ctx: android.content.Context) {
+    val i = Intent("com.android.systemui.action.LAUNCH_MEDIA_OUTPUT_DIALOG")
+        .setPackage("com.android.systemui")
+        .putExtra("package_name", ctx.packageName)
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    if (Build.VERSION.SDK_INT >= 30 && runCatching { ctx.sendBroadcast(i) }.isSuccess) return
+    runCatching { ctx.startActivity(Intent(android.provider.Settings.ACTION_BLUETOOTH_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+}
+
+@Composable
+fun MiniPlayer() {
+    val app = App.instance
+    val actions = LocalActions.current
+    val ps by app.player.state.collectAsState()
+    val pos by app.player.position.collectAsState()
+    val settings by app.settings.state.collectAsState()
+    val song = ps.current
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+        modifier = Modifier.fillMaxWidth()
+            .pointerInput(Unit) { detectVerticalDragGestures { _, dy -> if (dy < -12) actions.playerExpanded = true } }
+            .clickable { actions.playerExpanded = true },
+    ) {
+        Column {
+            Row(Modifier.padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Artwork(song?.artUri ?: ps.externalItem?.artworkUri, Modifier.size(43.dp), RoundedCornerShape(8.dp))
+                Spacer(Modifier.width(13.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(song?.title ?: ps.externalItem?.title?.toString() ?: "", style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(song?.artist ?: ps.externalItem?.artist?.toString() ?: "", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                if (settings.extraControls) IconButton(onClick = { app.player.previous() }) { Icon(Icons.Default.SkipPrevious, "Previous") }
+                IconButton(onClick = { app.player.togglePlay() }) {
+                    Icon(if (ps.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow, "Play/Pause", Modifier.size(27.dp))
+                }
+                if (settings.extraControls) IconButton(onClick = { app.player.next() }) { Icon(Icons.Default.SkipNext, "Next") }
+            }
+            val frac = if (ps.duration > 0) (pos.toFloat() / ps.duration).coerceIn(0f, 1f) else 0f
+            Box(Modifier.fillMaxWidth().height(2.dp)) {
+                Box(Modifier.fillMaxWidth(frac).height(2.dp).background(MaterialTheme.colorScheme.primary))
+            }
+        }
+    }
+}

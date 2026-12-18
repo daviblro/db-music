@@ -1,0 +1,14 @@
+<resources>
+    <string name="app_name">Music</string>
+    <string name="widget_card">Card</string>
+    <string name="widget_card_colored">Colored card</string>
+    <string name="widget_large">Large</string>
+    <string name="widget_square">Square</string>
+    <string name="widget_artwork">Artwork</string>
+    <string name="widget_text">Text</string>
+    <string name="widget_text_image">Text with image</string>
+    <string name="sc_shuffle">Shuffle</string>
+    <string name="sc_most_played">Most played</string>
+    <string name="sc_favorite">Favorites</string>
+    <string name="sc_search">Search</string>
+</resources>

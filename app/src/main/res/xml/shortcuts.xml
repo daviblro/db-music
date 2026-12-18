@@ -1,0 +1,14 @@
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="shuffle" android:enabled="true" android:icon="@drawable/ic_sc_shuffle" android:shortcutShortLabel="@string/sc_shuffle">
+        <intent android:action="app.musicplayer.shortcuts.SHUFFLE" android:targetPackage="app.musicplayer" android:targetClass="app.musicplayer.MainActivity" />
+    </shortcut>
+    <shortcut android:shortcutId="most_played" android:enabled="true" android:icon="@drawable/ic_sc_trending" android:shortcutShortLabel="@string/sc_most_played">
+        <intent android:action="app.musicplayer.shortcuts.MOST_PLAYED" android:targetPackage="app.musicplayer" android:targetClass="app.musicplayer.MainActivity" />
+    </shortcut>
+    <shortcut android:shortcutId="favorite" android:enabled="true" android:icon="@drawable/ic_sc_favorite" android:shortcutShortLabel="@string/sc_favorite">
+        <intent android:action="app.musicplayer.shortcuts.FAVORITES" android:targetPackage="app.musicplayer" android:targetClass="app.musicplayer.MainActivity" />
+    </shortcut>
+    <shortcut android:shortcutId="search" android:enabled="true" android:icon="@drawable/ic_sc_search" android:shortcutShortLabel="@string/sc_search">
+        <intent android:action="app.musicplayer.shortcuts.SEARCH" android:targetPackage="app.musicplayer" android:targetClass="app.musicplayer.MainActivity" />
+    </shortcut>
+</shortcuts>

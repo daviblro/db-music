@@ -1,0 +1,103 @@
+# Reverse-engineering spec: Oto Music 5.1.8 (com.piyush.music)
+
+Source: APKM bundle `com.piyush.music_5.1.8-280050108` (minSdk 28) plus runtime
+observation on an Android 15 emulator (1080x1920 @ 480 dpi) with 12 tagged test MP3s.
+This app is an independent re-implementation: no decompiled code, images, or branding
+were copied. Only observed structure, behaviour and feature set are reproduced.
+
+## Static findings
+
+| Area | Observation |
+|---|---|
+| UI toolkit | Android Views + Material Components 3 (no Jetpack Compose classes in dex) |
+| Images | Glide |
+| Storage | Room (history, playlists, favourites), WorkManager (backups, metadata) |
+| Playback | `MusicService` (MediaBrowserService, Android Auto + Cast options provider); two engines: "System (MediaPlayer)" and "Enhanced" (native `libaudiokit.so`, 10/16/32-band EQ, gapless) |
+| Tags | native `libtaglib.so` (tag editor, lyrics embedding) |
+| Other | Google Cast, Play Billing ("Oto Music+" one-time purchase), in-app review, 7 home-screen widgets, `ExternalPlayerActivity2` (open audio from other apps), shortcuts |
+| Permissions | READ_MEDIA_AUDIO/IMAGES, POST_NOTIFICATIONS, FOREGROUND_SERVICE_MEDIA_PLAYBACK, BLUETOOTH_CONNECT, WAKE_LOCK, INTERNET |
+
+The full English string table (~1000 entries) was extracted with `aapt dump --values resources`
+and drives the feature list below.
+
+## Screen map (observed)
+
+* **Main shell**: rounded pill search bar on top (hamburger · "Search your music" · cast icon);
+  bottom NavigationBar with 5 tabs: Home, Albums, Songs, Playlists, Artists (label only on
+  selected tab, pill indicator). Mini player docked above the nav bar (art, title, artist,
+  play/pause, thin progress line at bottom edge). Navigation drawer.
+* **Drawer**: hero header (current song art blurred background, art + title + artist), rows
+  Library (count), Folders (count), Playing queue (count), Equalizer, Listening stats,
+  Scan media, Settings; footer "Buy … Music+" card (omitted here — everything unlocked).
+* **Home**: 4 round shortcut buttons (History blue, Favorites pink, Most played amber,
+  Shuffle green) · horizontal carousel of large "mix" cards (For You Now / time-of-day mixes,
+  Daily mixes) · "Recently added songs" (2-row horizontal grid of song chips, arrow → see all) ·
+  "Recently played albums" · "Recent Artists" · Top artists/albums, Forgotten, etc. Rows can
+  be reordered/hidden in settings.
+* **Albums / Artists**: sort pill ("NAME ↑"), shuffle (albums), list/grid segmented toggle,
+  2-column grid. Album card = rounded square art, overflow ⋮ top-right, play button
+  bottom-left, title + artist below. Artist = circular image + name.
+* **Songs**: sort pill + shuffle; rows with 56dp rounded art, title, "artist · mm:ss", ⋮.
+  Now-playing row highlighted with accent title + animated bars.
+* **Playlists**: empty state ("No playlists found" + hint) + FAB "+" (create / import m3u).
+* **Song menu (bottom sheet)**: header (art, title, "artist · album", heart) then grouped
+  cards: [Play next, Add to queue, Add to playlist, Pin to home] [Go to album, Go to artist,
+  Go to album artist, Go to folder] [Tag editor, Edit lyrics] [Blacklist, Details, Share,
+  Delete from device].
+* **Now playing**: large rounded art, title, artist, controls row (repeat, prev, big circular
+  play/pause, next, shuffle), seek bar with times, format line "MP3 · 128 kb/s · 44.1 kHz",
+  bottom actions (lyrics, favourite, sleep timer, queue, more).
+  - More menu: Equalizer, Speed & Pitch, Save playing queue, Clear playing queue, Go to …,
+    Add to playlist, Tag editor, Edit lyrics…
+  - Queue sheet "Up next": numbered art badges, ⋮, drag handle, current row highlighted.
+  - Sleep timer sheet: "PLAYBACK / Sleep timer", circular dial (minutes), "STOPS AT hh:mm",
+    preset chips 5m 10m 15m 30m 45m 1h 1h 30m, "Finish current song" switch, Cancel / Start.
+  - Lyrics mode replaces art ("No embedded lyrics found · Tap to edit").
+* **Search**: back arrow + text field, filter chips All/Songs/Albums/Artists/…, sections
+  "RECENTLY PLAYED", results grouped "4 SONGS", "1 ALBUM" with matched text highlighted.
+* **Album detail**: blurred art backdrop, centered art, title, "2018 · 4 Songs · 2m",
+  artist card, Play all / Shuffle buttons, numbered song list; collapsing toolbar with art.
+* **Artist detail**: full-bleed image with gradient, large name, chips (1 Album, 4 Songs,
+  genre), Play all + shuffle + pin, Songs, Albums.
+* **Folders**: file browser titled "Files" (N Songs), breadcrumb from the home directory, sub-folders
+  then songs; "Set home directory" toolbar button.
+* **Listening stats**: Week/Month/All time segmented; total listening card; streak card;
+  top artist card; "When you listen" heatmap (days × Night/Early/Morn/Midday/Eve/Late);
+  Top songs/albums/artists.
+* **Equalizer**: "10 BANDS · ±12 DB", big title, vertical band sliders (scrollable), presets
+  chips (Flat, Acoustic, Bass Booster, Bass Reducer, …), cards for Bass boost, Surround
+  sound, Volume boost; toggle + system EQ shortcut in the toolbar.
+* **Settings**: large title, "Find a setting" search, grouped cards:
+  LOOK & FEEL (Themes & Colors, Now playing, Customization) · CONTENT (Library, Playlists,
+  Images) · PLAYBACK (Audio) · APP (Backup & restore, About). Sub-pages documented by their
+  observed rows (theme Light/Dark/System, Material You, AMOLED; fade, crossfade, gapless,
+  ReplayGain; tabs/home-rows management; blacklist; multi-artist separators; backups …).
+
+## Shell integration (observed via `dumpsys`)
+
+* 7 home-screen widgets (card, coloured card, MD2/MD3/MD4/MD5, text, text with image). Minimum
+  sizes 250x40, 250x80, 250x60, 110x110, 160x120, 160x80, 160x80 dp.
+* 4 static launcher shortcuts: Shuffle, Most played, Favorites, Search.
+
+## Clone: implementation notes
+
+| Oto | This app |
+|---|---|
+| Views + MDC3 | Jetpack Compose Material 3 |
+| MusicService + MediaPlayer / native engine | Media3 ExoPlayer in a `MediaLibraryService` (Android Auto browse tree, media buttons, playback resumption) |
+| native EQ (`libaudiokit`) | `EffectsProcessor`, a Media3 `AudioProcessor` with 10/16/32 peaking bands, bass boost, surround, volume boost |
+| `libtaglib` | jaudiotagger (tag editor, embedded lyrics) written back through `MediaStore.createWriteRequest` |
+| Glide | Coil 3 (+ Deezer artist images) |
+| Room / WorkManager | Room + DataStore; automatic backups run on app start when due |
+| Product Sans | Google Sans (OFL) and Roboto Mono (OFL) |
+
+Measurements were taken from UI-automator dumps of both apps on the same emulator
+(density 3.0) and compared in dp.
+
+### Known differences
+
+* No Google Cast, no Play Billing: every "Music+" feature is unlocked and the drawer's purchase
+  card is omitted.
+* Crossfade is approximated with volume ramps on a single player (no overlapping decoders).
+* Only one playback engine; the "Playback engine" row is informational.
+* Widget layouts are re-drawn to match the published sizes, not pixel copies of Oto's layouts.

@@ -1,0 +1,283 @@
+package app.musicplayer.playback
+
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.media.AudioManager
+import android.os.Bundle
+import androidx.core.content.ContextCompat
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackParameters
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
+import androidx.media3.session.LibraryResult
+import androidx.media3.session.MediaLibraryService
+import androidx.media3.session.MediaSession
+import app.musicplayer.App
+import app.musicplayer.MainActivity
+import app.musicplayer.data.AppSettings
+import app.musicplayer.data.Song
+import app.musicplayer.data.db.PlayEvent
+import com.google.common.collect.ImmutableList
+import com.google.common.util.concurrent.Futures
+import com.google.common.util.concurrent.ListenableFuture
+import com.google.common.util.concurrent.SettableFuture
+import app.musicplayer.widgets.WidgetState
+import app.musicplayer.widgets.Widgets
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+
+fun Song.toMediaItem(): MediaItem = MediaItem.Builder()
+    .setMediaId(id.toString())
+    .setUri(uri)
+    .setMediaMetadata(
+        MediaMetadata.Builder()
+            .setTitle(title)
+            .setArtist(artist)
+            .setAlbumTitle(album)
+            .setAlbumArtist(albumArtist)
+            .setArtworkUri(artUri)
+            .setGenre(genre)
+            .setIsPlayable(true)
+            .setIsBrowsable(false)
+            .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
+            .build(),
+    )
+    .build()
+
+@UnstableApi
+class PlaybackService : MediaLibraryService() {
+    private lateinit var player: ExoPlayer
+    private var session: MediaLibrarySession? = null
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private val app get() = application as App
+
+    private var currentId: Long? = null
+    private var currentStart = 0L
+    private var listenedMs = 0L
+    private var lastTick = 0L
+    private var crossfadeJob: Job? = null
+
+    private val noisyReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            when (intent.action) {
+                AudioManager.ACTION_HEADSET_PLUG -> {
+                    val plugged = intent.getIntExtra("state", 0) == 1
+                    if (plugged && !isInitialStickyBroadcast && app.settings.state.value.autoPlay && player.mediaItemCount > 0) player.play()
+                }
+            }
+        }
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        val renderers = object : DefaultRenderersFactory(this) {
+            override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): AudioSink =
+                DefaultAudioSink.Builder(context)
+                    .setAudioProcessors(arrayOf(EffectsProcessor()))
+                    .build()
+        }.setEnableAudioFloatOutput(false)
+
+        player = ExoPlayer.Builder(this, renderers)
+            .setAudioAttributes(
+                AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(),
+                true,
+            )
+            .setHandleAudioBecomingNoisy(true)
+            .setWakeMode(C.WAKE_MODE_LOCAL)
+            .build()
+
+        player.addListener(object : Player.Listener {
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                flushListen()
+                currentId = mediaItem?.mediaId?.toLongOrNull()
+                currentStart = System.currentTimeMillis()
+                listenedMs = 0
+                SleepTimer.onTrackChanged(player)
+                if (app.settings.state.value.crossfadeSec > 0) fadeIn()
+            }
+
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                lastTick = System.currentTimeMillis()
+            }
+
+            override fun onEvents(p: Player, events: Player.Events) {
+                if (events.containsAny(Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_IS_PLAYING_CHANGED, Player.EVENT_MEDIA_METADATA_CHANGED, Player.EVENT_PLAY_WHEN_READY_CHANGED)) pushWidgets()
+            }
+        })
+
+        val intent = PendingIntent.getActivity(
+            this, 0, Intent(this, MainActivity::class.java).putExtra("open_player", true),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        session = MediaLibrarySession.Builder(this, player, LibraryCallback())
+            .setSessionActivity(intent)
+            .build()
+
+        ContextCompat.registerReceiver(this, noisyReceiver, IntentFilter(AudioManager.ACTION_HEADSET_PLUG), ContextCompat.RECEIVER_EXPORTED)
+
+        scope.launch {
+            app.settings.state.collect { applySettings(it) }
+        }
+        // listened-time accounting + crossfade-out watcher
+        scope.launch {
+            lastTick = System.currentTimeMillis()
+            while (isActive) {
+                delay(500)
+                val now = System.currentTimeMillis()
+                if (player.isPlaying) listenedMs += now - lastTick
+                lastTick = now
+                val cf = app.settings.state.value.crossfadeSec * 1000L
+                if (cf > 0 && player.isPlaying && player.duration > cf * 2) {
+                    val left = player.duration - player.currentPosition
+                    if (left in 1..cf) player.volume = (left.toFloat() / cf).coerceIn(0.05f, 1f)
+                }
+            }
+        }
+    }
+
+    private fun pushWidgets() {
+        val md = player.currentMediaItem?.mediaMetadata
+        Widgets.update(
+            this,
+            WidgetState(
+                title = md?.title?.toString() ?: "Nothing playing",
+                artist = md?.artist?.toString().orEmpty(),
+                art = md?.artworkUri?.toString(),
+                playing = player.playWhenReady && player.mediaItemCount > 0,
+            ),
+        )
+    }
+
+    private fun fadeIn() {
+        crossfadeJob?.cancel()
+        val cf = app.settings.state.value.crossfadeSec * 1000L
+        crossfadeJob = scope.launch {
+            player.volume = 0.05f
+            val steps = 20
+            repeat(steps) { i -> delay(cf / steps); player.volume = (i + 1f) / steps }
+        }
+    }
+
+    private var lastEqKey = ""
+    private fun applySettings(s: AppSettings) {
+        // "Gapless playback: remove gaps of silence between the tracks"
+        player.skipSilenceEnabled = s.gapless
+        val pitch = if (s.lockPitch) s.speed else s.pitch
+        player.playbackParameters = PlaybackParameters(s.speed, pitch)
+        val freqs = EffectsParams.freqs
+        val gains = s.eqBands.split(',').mapNotNull { it.toFloatOrNull() }
+        val key = "${s.eqEnabled}|${s.eqBands}|${s.bassBoost}|${s.virtualizer}|${s.loudness}"
+        if (key != lastEqKey) {
+            lastEqKey = key
+            EffectsParams.enabled = s.eqEnabled
+            if (gains.isNotEmpty()) {
+                EffectsParams.freqs = when (gains.size) { 16 -> EffectsParams.FREQS_16; 32 -> EffectsParams.FREQS_32; else -> EffectsParams.FREQS_10 }
+                EffectsParams.gains = gains.toFloatArray()
+            } else {
+                EffectsParams.gains = FloatArray(freqs.size)
+            }
+            EffectsParams.bassBoost = s.bassBoost
+            EffectsParams.surround = s.virtualizer
+            EffectsParams.volumeBoost = s.loudness
+            EffectsParams.bump()
+        }
+    }
+
+    private fun flushListen() {
+        val id = currentId ?: return
+        val ms = listenedMs
+        if (ms >= 5000) {
+            val start = currentStart
+            scope.launch(Dispatchers.IO) { app.db.dao().insertEvent(PlayEvent(songId = id, timestamp = start, listenedMs = ms)) }
+        }
+        listenedMs = 0
+    }
+
+    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? = session
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        if (!player.playWhenReady || player.mediaItemCount == 0) stopSelf()
+    }
+
+    override fun onDestroy() {
+        flushListen()
+        runCatching { unregisterReceiver(noisyReceiver) }
+        session?.run { player.release(); release() }
+        session = null
+        scope.cancel()
+        super.onDestroy()
+    }
+
+    /** Browse tree for Android Auto / other controllers: Songs, Albums, Artists, Playlists. */
+    private inner class LibraryCallback : MediaLibrarySession.Callback {
+        private fun folder(id: String, title: String) = MediaItem.Builder().setMediaId(id)
+            .setMediaMetadata(MediaMetadata.Builder().setTitle(title).setIsBrowsable(true).setIsPlayable(false)
+                .setMediaType(MediaMetadata.MEDIA_TYPE_FOLDER_MIXED).build()).build()
+
+        override fun onGetLibraryRoot(session: MediaLibrarySession, browser: MediaSession.ControllerInfo, params: LibraryParams?): ListenableFuture<LibraryResult<MediaItem>> =
+            Futures.immediateFuture(LibraryResult.ofItem(folder("root", "Library"), params))
+
+        override fun onGetChildren(session: MediaLibrarySession, browser: MediaSession.ControllerInfo, parentId: String, page: Int, pageSize: Int, params: LibraryParams?): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> {
+            val lib = app.repository.library.value
+            val items: List<MediaItem> = when {
+                parentId == "root" -> listOf(folder("songs", "Songs"), folder("albums", "Albums"), folder("artists", "Artists"))
+                parentId == "songs" -> lib.songs.sortedBy { it.title.lowercase() }.map { it.toMediaItem() }
+                parentId == "albums" -> lib.albums.sortedBy { it.title.lowercase() }.map { folder("album:${it.id}", it.title) }
+                parentId == "artists" -> lib.artists.sortedBy { it.name.lowercase() }.map { folder("artist:${it.name}", it.name) }
+                parentId.startsWith("album:") -> lib.album(parentId.removePrefix("album:").toLong())?.songs.orEmpty().map { it.toMediaItem() }
+                parentId.startsWith("artist:") -> lib.artist(parentId.removePrefix("artist:"))?.songs.orEmpty().map { it.toMediaItem() }
+                else -> emptyList()
+            }
+            return Futures.immediateFuture(LibraryResult.ofItemList(ImmutableList.copyOf(items), params))
+        }
+
+        override fun onGetItem(session: MediaLibrarySession, browser: MediaSession.ControllerInfo, mediaId: String): ListenableFuture<LibraryResult<MediaItem>> {
+            val song = mediaId.toLongOrNull()?.let { app.repository.library.value.byId[it] }
+            return Futures.immediateFuture(
+                if (song != null) LibraryResult.ofItem(song.toMediaItem(), null) else LibraryResult.ofError(LibraryResult.RESULT_ERROR_BAD_VALUE),
+            )
+        }
+
+        /** Media button / widget press while the service was stopped: bring back the saved queue. */
+        override fun onPlaybackResumption(mediaSession: MediaSession, controller: MediaSession.ControllerInfo, isForPlayback: Boolean): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
+            val result = SettableFuture.create<MediaSession.MediaItemsWithStartPosition>()
+            scope.launch {
+                if (!app.repository.library.value.loaded) app.repository.refresh()
+                val lib = app.repository.library.first { it.loaded }.byId
+                val prefs = getSharedPreferences("queue", Context.MODE_PRIVATE)
+                val items = prefs.getString("ids", "").orEmpty().split(',').mapNotNull { it.toLongOrNull() }.mapNotNull(lib::get).map { it.toMediaItem() }
+                if (items.isEmpty()) result.setException(IllegalStateException("Nothing to resume"))
+                else result.set(MediaSession.MediaItemsWithStartPosition(items, prefs.getInt("index", 0).coerceIn(0, items.lastIndex), prefs.getLong("pos", 0)))
+            }
+            return result
+        }
+
+        override fun onAddMediaItems(mediaSession: MediaSession, controller: MediaSession.ControllerInfo, mediaItems: MutableList<MediaItem>): ListenableFuture<MutableList<MediaItem>> {
+            val lib = app.repository.library.value
+            val resolved = mediaItems.map { item ->
+                if (item.localConfiguration != null) item
+                else item.mediaId.toLongOrNull()?.let { lib.byId[it]?.toMediaItem() } ?: item
+            }.toMutableList()
+            return Futures.immediateFuture(resolved)
+        }
+    }
+}

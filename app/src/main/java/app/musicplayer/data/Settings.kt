@@ -1,0 +1,291 @@
+package app.musicplayer.data
+
+import android.content.Context
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+
+private val Context.dataStore by preferencesDataStore("settings")
+
+enum class ThemeMode { LIGHT, DARK, SYSTEM }
+
+enum class HomeRow(val title: String) {
+    SHORTCUTS("Shortcuts"),
+    MIXES("For you"),
+    PINNED("Pinned items"),
+    RECENTLY_ADDED("Recently added songs"),
+    RECENT_ALBUMS("Recently played albums"),
+    RECENT_ARTISTS("Recent Artists"),
+    TOP_TRACKS("Top tracks"),
+    TOP_ALBUMS("Top albums"),
+    TOP_ARTISTS("Top artists"),
+    FORGOTTEN("Forgotten"),
+    PLAYLISTS("Your playlists"),
+}
+
+enum class BottomTab(val title: String) { HOME("Home"), ALBUMS("Albums"), SONGS("Songs"), PLAYLISTS("Playlists"), ARTISTS("Artists"), GENRES("Genres"), FOLDERS("Folders") }
+
+enum class NowPlayingTheme(val title: String) { DEFAULT("Default"), BLUR("Blur"), GRADIENT("Gradient"), GRADIENT_BLUR("Gradient Blur"), EDITORIAL("Editorial"), EDITORIAL_BLUR("Editorial Blur") }
+
+enum class Palette(val title: String, val seed: Long) {
+    OTO_CUSTOM("Custom", 0xFF1474E8), HUE("Hue", 0xFF6750A4), VIBRANT("Vibrant", 0xFFE8590C),
+    MIST("Mist", 0xFF5F7D8C), GLOW("Glow", 0xFFD4A017), DEEP("Deep", 0xFF283593),
+    SHIMMER("Shimmer", 0xFFB0458A), LIQUID("Liquid", 0xFF00897B), FOCUS("Focus", 0xFF2E7D32),
+    EARBUD("Earbud", 0xFFC62828), NEUTRAL("Neutral", 0xFF757575),
+}
+
+data class AppSettings(
+    val themeMode: ThemeMode = ThemeMode.DARK,
+    val materialYou: Boolean = true,
+    val amoled: Boolean = false,
+    val palette: Palette = Palette.OTO_CUSTOM,
+    val nowPlayingTheme: NowPlayingTheme = NowPlayingTheme.DEFAULT,
+    val showSongInfo: Boolean = true,
+    val showVolumeSlider: Boolean = false,
+    val extraControls: Boolean = false,
+    val tabs: List<BottomTab> = listOf(BottomTab.HOME, BottomTab.ALBUMS, BottomTab.SONGS, BottomTab.PLAYLISTS, BottomTab.ARTISTS),
+    val homeRows: List<HomeRow> = HomeRow.entries.toList(),
+    val showSeeAll: Boolean = true,
+    val songSort: SortOrder = SortOrder(),
+    val albumSort: SortOrder = SortOrder(),
+    val artistSort: SortOrder = SortOrder(),
+    val albumsGrid: Boolean = true,
+    val artistsGrid: Boolean = true,
+    val multipleArtists: Boolean = false,
+    val artistSeparators: String = ",;&",
+    val multipleGenres: Boolean = false,
+    val genreSeparators: String = ",;&",
+    val showAlbumArtist: Boolean = false,
+    val alwaysFirstArtist: Boolean = false,
+    val includeSingles: Boolean = true,
+    val minDurationSec: Int = 0,
+    val lastAddedIntervalDays: Int = 90,
+    val recentlyPlayedIntervalDays: Int = 90,
+    val cacheImages: Boolean = true,
+    val mediaStoreArt: Boolean = true,
+    val autoDownloadMeta: Int = 0,
+    val lockscreenArt: Boolean = true,
+    val blurLockscreen: Boolean = false,
+    val fadeMs: Int = 0,
+    val crossfadeSec: Int = 0,
+    val gapless: Boolean = false,
+    val replayGainMode: Int = 0,
+    val replayGainPreamp: Float = 0f,
+    val autoPlay: Boolean = false,
+    val keepShuffle: Boolean = false,
+    val duckOnFocusLoss: Boolean = true,
+    val eqEnabled: Boolean = false,
+    val eqBands: String = "",
+    val eqPreset: String = "Flat",
+    val bassBoost: Int = 0,
+    val virtualizer: Int = 0,
+    val loudness: Int = 0,
+    val speed: Float = 1f,
+    val pitch: Float = 1f,
+    val lockPitch: Boolean = false,
+    val autoBackup: Boolean = false,
+    val backupFrequency: Int = 0,
+)
+
+class SettingsStore(private val context: Context, scope: CoroutineScope) {
+    private object K {
+        val theme = stringPreferencesKey("theme")
+        val materialYou = booleanPreferencesKey("material_you")
+        val amoled = booleanPreferencesKey("amoled")
+        val palette = stringPreferencesKey("palette")
+        val npTheme = stringPreferencesKey("np_theme")
+        val songInfo = booleanPreferencesKey("song_info")
+        val volume = booleanPreferencesKey("volume_slider")
+        val extra = booleanPreferencesKey("extra_controls")
+        val tabs = stringPreferencesKey("tabs")
+        val homeRows = stringPreferencesKey("home_rows")
+        val seeAll = booleanPreferencesKey("see_all")
+        val songSort = stringPreferencesKey("song_sort")
+        val albumSort = stringPreferencesKey("album_sort")
+        val artistSort = stringPreferencesKey("artist_sort")
+        val albumsGrid = booleanPreferencesKey("albums_grid")
+        val artistsGrid = booleanPreferencesKey("artists_grid")
+        val multiArtists = booleanPreferencesKey("multi_artists")
+        val artistSep = stringPreferencesKey("artist_sep")
+        val multiGenres = booleanPreferencesKey("multi_genres")
+        val genreSep = stringPreferencesKey("genre_sep")
+        val showAlbumArtist = booleanPreferencesKey("show_album_artist")
+        val firstArtist = booleanPreferencesKey("first_artist")
+        val singles = booleanPreferencesKey("singles")
+        val minDur = intPreferencesKey("min_duration")
+        val lastAdded = intPreferencesKey("last_added_days")
+        val recentPlayed = intPreferencesKey("recent_played_days")
+        val cache = booleanPreferencesKey("cache_images")
+        val msArt = booleanPreferencesKey("mediastore_art")
+        val autoMeta = intPreferencesKey("auto_meta")
+        val lockArt = booleanPreferencesKey("lock_art")
+        val blurLock = booleanPreferencesKey("blur_lock")
+        val fade = intPreferencesKey("fade_ms")
+        val crossfade = intPreferencesKey("crossfade")
+        val gapless = booleanPreferencesKey("gapless")
+        val rgMode = intPreferencesKey("rg_mode")
+        val rgPre = floatPreferencesKey("rg_preamp")
+        val autoPlay = booleanPreferencesKey("auto_play")
+        val keepShuffle = booleanPreferencesKey("keep_shuffle")
+        val duck = booleanPreferencesKey("duck")
+        val eqOn = booleanPreferencesKey("eq_on")
+        val eqBands = stringPreferencesKey("eq_bands")
+        val eqPreset = stringPreferencesKey("eq_preset")
+        val bass = intPreferencesKey("bass")
+        val virt = intPreferencesKey("virt")
+        val loud = intPreferencesKey("loud")
+        val speed = floatPreferencesKey("speed")
+        val pitch = floatPreferencesKey("pitch")
+        val lockPitch = booleanPreferencesKey("lock_pitch")
+        val autoBackup = booleanPreferencesKey("auto_backup")
+        val backupFreq = intPreferencesKey("backup_freq")
+    }
+
+    val state: StateFlow<AppSettings> = context.dataStore.data.map { p -> read(p) }
+        .stateIn(scope, SharingStarted.Eagerly, AppSettings())
+
+    private fun read(p: Preferences): AppSettings {
+        val d = AppSettings()
+        return AppSettings(
+            themeMode = p[K.theme]?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() } ?: d.themeMode,
+            materialYou = p[K.materialYou] ?: d.materialYou,
+            amoled = p[K.amoled] ?: d.amoled,
+            palette = p[K.palette]?.let { runCatching { Palette.valueOf(it) }.getOrNull() } ?: d.palette,
+            nowPlayingTheme = p[K.npTheme]?.let { runCatching { NowPlayingTheme.valueOf(it) }.getOrNull() } ?: d.nowPlayingTheme,
+            showSongInfo = p[K.songInfo] ?: d.showSongInfo,
+            showVolumeSlider = p[K.volume] ?: d.showVolumeSlider,
+            extraControls = p[K.extra] ?: d.extraControls,
+            tabs = p[K.tabs]?.split(',')?.mapNotNull { runCatching { BottomTab.valueOf(it) }.getOrNull() }?.ifEmpty { null } ?: d.tabs,
+            homeRows = p[K.homeRows]?.split(',')?.mapNotNull { runCatching { HomeRow.valueOf(it) }.getOrNull() }?.ifEmpty { null } ?: d.homeRows,
+            showSeeAll = p[K.seeAll] ?: d.showSeeAll,
+            songSort = SortOrder.decode(p[K.songSort]),
+            albumSort = SortOrder.decode(p[K.albumSort]),
+            artistSort = SortOrder.decode(p[K.artistSort]),
+            albumsGrid = p[K.albumsGrid] ?: d.albumsGrid,
+            artistsGrid = p[K.artistsGrid] ?: d.artistsGrid,
+            multipleArtists = p[K.multiArtists] ?: d.multipleArtists,
+            artistSeparators = p[K.artistSep] ?: d.artistSeparators,
+            multipleGenres = p[K.multiGenres] ?: d.multipleGenres,
+            genreSeparators = p[K.genreSep] ?: d.genreSeparators,
+            showAlbumArtist = p[K.showAlbumArtist] ?: d.showAlbumArtist,
+            alwaysFirstArtist = p[K.firstArtist] ?: d.alwaysFirstArtist,
+            includeSingles = p[K.singles] ?: d.includeSingles,
+            minDurationSec = p[K.minDur] ?: d.minDurationSec,
+            lastAddedIntervalDays = p[K.lastAdded] ?: d.lastAddedIntervalDays,
+            recentlyPlayedIntervalDays = p[K.recentPlayed] ?: d.recentlyPlayedIntervalDays,
+            cacheImages = p[K.cache] ?: d.cacheImages,
+            mediaStoreArt = p[K.msArt] ?: d.mediaStoreArt,
+            autoDownloadMeta = p[K.autoMeta] ?: d.autoDownloadMeta,
+            lockscreenArt = p[K.lockArt] ?: d.lockscreenArt,
+            blurLockscreen = p[K.blurLock] ?: d.blurLockscreen,
+            fadeMs = p[K.fade] ?: d.fadeMs,
+            crossfadeSec = p[K.crossfade] ?: d.crossfadeSec,
+            gapless = p[K.gapless] ?: d.gapless,
+            replayGainMode = p[K.rgMode] ?: d.replayGainMode,
+            replayGainPreamp = p[K.rgPre] ?: d.replayGainPreamp,
+            autoPlay = p[K.autoPlay] ?: d.autoPlay,
+            keepShuffle = p[K.keepShuffle] ?: d.keepShuffle,
+            duckOnFocusLoss = p[K.duck] ?: d.duckOnFocusLoss,
+            eqEnabled = p[K.eqOn] ?: d.eqEnabled,
+            eqBands = p[K.eqBands] ?: d.eqBands,
+            eqPreset = p[K.eqPreset] ?: d.eqPreset,
+            bassBoost = p[K.bass] ?: d.bassBoost,
+            virtualizer = p[K.virt] ?: d.virtualizer,
+            loudness = p[K.loud] ?: d.loudness,
+            speed = p[K.speed] ?: d.speed,
+            pitch = p[K.pitch] ?: d.pitch,
+            lockPitch = p[K.lockPitch] ?: d.lockPitch,
+            autoBackup = p[K.autoBackup] ?: d.autoBackup,
+            backupFrequency = p[K.backupFreq] ?: d.backupFrequency,
+        )
+    }
+
+    private val ioScope = scope
+
+    private fun <T> set(key: Preferences.Key<T>, value: T) {
+        ioScope.launch { context.dataStore.edit { it[key] = value } }
+    }
+
+    fun setTheme(v: ThemeMode) = set(K.theme, v.name)
+    fun setMaterialYou(v: Boolean) = set(K.materialYou, v)
+    fun setAmoled(v: Boolean) = set(K.amoled, v)
+    fun setPalette(v: Palette) = set(K.palette, v.name)
+    fun setNowPlayingTheme(v: NowPlayingTheme) = set(K.npTheme, v.name)
+    fun setShowSongInfo(v: Boolean) = set(K.songInfo, v)
+    fun setShowVolume(v: Boolean) = set(K.volume, v)
+    fun setExtraControls(v: Boolean) = set(K.extra, v)
+    fun setTabs(v: List<BottomTab>) = set(K.tabs, v.joinToString(",") { it.name })
+    fun setHomeRows(v: List<HomeRow>) = set(K.homeRows, v.joinToString(",") { it.name })
+    fun setShowSeeAll(v: Boolean) = set(K.seeAll, v)
+    fun setSongSort(v: SortOrder) = set(K.songSort, v.encode())
+    fun setAlbumSort(v: SortOrder) = set(K.albumSort, v.encode())
+    fun setArtistSort(v: SortOrder) = set(K.artistSort, v.encode())
+    fun setAlbumsGrid(v: Boolean) = set(K.albumsGrid, v)
+    fun setArtistsGrid(v: Boolean) = set(K.artistsGrid, v)
+    fun setMultipleArtists(v: Boolean) = set(K.multiArtists, v)
+    fun setArtistSeparators(v: String) = set(K.artistSep, v)
+    fun setMultipleGenres(v: Boolean) = set(K.multiGenres, v)
+    fun setGenreSeparators(v: String) = set(K.genreSep, v)
+    fun setShowAlbumArtist(v: Boolean) = set(K.showAlbumArtist, v)
+    fun setAlwaysFirstArtist(v: Boolean) = set(K.firstArtist, v)
+    fun setIncludeSingles(v: Boolean) = set(K.singles, v)
+    fun setMinDuration(v: Int) = set(K.minDur, v)
+    fun setLastAddedInterval(v: Int) = set(K.lastAdded, v)
+    fun setRecentlyPlayedInterval(v: Int) = set(K.recentPlayed, v)
+    fun setCacheImages(v: Boolean) = set(K.cache, v)
+    fun setMediaStoreArt(v: Boolean) = set(K.msArt, v)
+    fun setAutoDownloadMeta(v: Int) = set(K.autoMeta, v)
+    fun setLockscreenArt(v: Boolean) = set(K.lockArt, v)
+    fun setBlurLockscreen(v: Boolean) = set(K.blurLock, v)
+    fun setFade(v: Int) = set(K.fade, v)
+    fun setCrossfade(v: Int) = set(K.crossfade, v)
+    fun setGapless(v: Boolean) = set(K.gapless, v)
+    fun setReplayGainMode(v: Int) = set(K.rgMode, v)
+    fun setReplayGainPreamp(v: Float) = set(K.rgPre, v)
+    fun setAutoPlay(v: Boolean) = set(K.autoPlay, v)
+    fun setKeepShuffle(v: Boolean) = set(K.keepShuffle, v)
+    fun setDuck(v: Boolean) = set(K.duck, v)
+    fun setEqEnabled(v: Boolean) = set(K.eqOn, v)
+    fun setEqBands(v: List<Int>) = set(K.eqBands, v.joinToString(","))
+    fun setEqPreset(v: String) = set(K.eqPreset, v)
+    fun setBassBoost(v: Int) = set(K.bass, v)
+    fun setVirtualizer(v: Int) = set(K.virt, v)
+    fun setLoudness(v: Int) = set(K.loud, v)
+    fun setSpeed(v: Float) = set(K.speed, v)
+    fun setPitch(v: Float) = set(K.pitch, v)
+    fun setLockPitch(v: Boolean) = set(K.lockPitch, v)
+    fun setAutoBackup(v: Boolean) = set(K.autoBackup, v)
+    fun setBackupFrequency(v: Int) = set(K.backupFreq, v)
+
+    /** Raw preference snapshot used by backup (name -> "type:value"). */
+    suspend fun exportAll(): Map<String, String> =
+        context.dataStore.data.first().asMap().entries.associate { (k, v) ->
+            val type = when (v) { is Boolean -> "b"; is Int -> "i"; is Float -> "f"; else -> "s" }
+            k.name to "$type:$v"
+        }
+
+    suspend fun importAll(values: Map<String, String>) {
+        context.dataStore.edit { p ->
+            values.forEach { (name, tv) ->
+                val type = tv.substringBefore(':'); val v = tv.substringAfter(':')
+                when (type) {
+                    "b" -> p[booleanPreferencesKey(name)] = v.toBoolean()
+                    "i" -> v.toIntOrNull()?.let { p[intPreferencesKey(name)] = it }
+                    "f" -> v.toFloatOrNull()?.let { p[floatPreferencesKey(name)] = it }
+                    else -> p[stringPreferencesKey(name)] = v
+                }
+            }
+        }
+    }
+}

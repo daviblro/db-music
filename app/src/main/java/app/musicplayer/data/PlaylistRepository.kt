@@ -1,0 +1,80 @@
+package app.musicplayer.data
+
+import android.content.Context
+import android.net.Uri
+import app.musicplayer.data.db.MusicDao
+import app.musicplayer.data.db.PlaylistEntity
+import app.musicplayer.data.db.PlaylistSongEntity
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.withContext
+
+class PlaylistRepository(
+    private val context: Context,
+    private val dao: MusicDao,
+    repo: MediaRepository,
+    scope: CoroutineScope,
+) {
+    val playlists: StateFlow<List<Playlist>> = combine(dao.playlists(), dao.playlistSongs(), repo.library) { pls, songs, lib ->
+        val bySongs = songs.groupBy { it.playlistId }
+        pls.map { p -> Playlist(p.id, p.name, bySongs[p.id].orEmpty().sortedBy { it.position }.mapNotNull { lib.byId[it.songId] }, p.created) }
+    }.stateIn(scope, SharingStarted.Eagerly, emptyList())
+
+    suspend fun create(name: String, songs: List<Song> = emptyList()): Long {
+        val id = dao.insertPlaylist(PlaylistEntity(name = name))
+        if (songs.isNotEmpty()) add(id, songs)
+        return id
+    }
+
+    /** Adds songs, returning those that were already present (and skipped). */
+    suspend fun add(id: Long, songs: List<Song>, allowDuplicates: Boolean = false): List<Song> {
+        val existing = dao.playlistSongIds(id)
+        val dupes = songs.filter { it.id in existing }
+        val toAdd = if (allowDuplicates) songs else songs.filterNot { it.id in existing }
+        dao.insertPlaylistSongs(toAdd.mapIndexed { i, s -> PlaylistSongEntity(id, existing.size + i, s.id) })
+        return dupes
+    }
+
+    suspend fun setSongs(id: Long, ids: List<Long>) {
+        dao.clearPlaylist(id)
+        dao.insertPlaylistSongs(ids.mapIndexed { i, s -> PlaylistSongEntity(id, i, s) })
+    }
+
+    suspend fun remove(id: Long, songId: Long) = setSongs(id, dao.playlistSongIds(id).filter { it != songId })
+
+    suspend fun move(id: Long, from: Int, to: Int) {
+        val ids = dao.playlistSongIds(id).toMutableList()
+        if (from !in ids.indices || to !in ids.indices) return
+        ids.add(to, ids.removeAt(from))
+        setSongs(id, ids)
+    }
+
+    suspend fun removeDuplicates(id: Long) = setSongs(id, dao.playlistSongIds(id).distinct())
+
+    suspend fun rename(id: Long, name: String) = dao.renamePlaylist(id, name)
+
+    suspend fun delete(id: Long) { dao.clearPlaylist(id); dao.deletePlaylist(id) }
+
+    /** Imports an .m3u/.m3u8 file, matching entries against library paths / file names. */
+    suspend fun importM3u(uri: Uri, lib: Library): Pair<Long, Int>? = withContext(Dispatchers.IO) {
+        val text = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } ?: return@withContext null
+        val name = uri.lastPathSegment?.substringAfterLast('/')?.substringBeforeLast('.') ?: "Imported playlist"
+        val entries = text.lines().map { it.trim() }.filter { it.isNotEmpty() && !it.startsWith("#") }
+        val byPath = lib.songs.associateBy { it.path }
+        val byName = lib.songs.associateBy { it.fileName.lowercase() }
+        val matched = entries.mapNotNull { e -> byPath[e] ?: byName[e.replace('\\', '/').substringAfterLast('/').lowercase()] }
+        val id = create(name, matched)
+        id to (entries.size - matched.size)
+    }
+
+    suspend fun exportM3u(p: Playlist, target: Uri) = withContext(Dispatchers.IO) {
+        context.contentResolver.openOutputStream(target)?.bufferedWriter()?.use { w ->
+            w.write("#EXTM3U\n")
+            p.songs.forEach { s -> w.write("#EXTINF:${s.duration / 1000},${s.artist} - ${s.title}\n${s.path}\n") }
+        }
+    }
+}
