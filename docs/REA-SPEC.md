@@ -86,7 +86,10 @@ and drives the feature list below.
 | Views + MDC3 | Jetpack Compose Material 3 |
 | MusicService + MediaPlayer / native engine | Media3 ExoPlayer in a `MediaLibraryService` (Android Auto browse tree, media buttons, playback resumption) |
 | native EQ (`libaudiokit`) | `EffectsProcessor`, a Media3 `AudioProcessor` with 10/16/32 peaking bands, bass boost, surround, volume boost |
-| `libtaglib` | jaudiotagger (tag editor, embedded lyrics) written back through `MediaStore.createWriteRequest` |
+| `libtaglib` | jaudiotagger (tag editor, embedded lyrics and covers) written back through `MediaStore.createWriteRequest` |
+| custom decoder (APE, WV, DSD) | `libaudiodecoders` (vendored WavPack and Monkey's Audio SDK, own DSD decimator) behind a Media3 extractor; files come from SAF "Extra formats folders" |
+| AutoEq | AutoEq parametric profiles from the AutoEq GitHub repository, applied as biquads before the EQ |
+| tag/cover download | MusicBrainz, Deezer and iTunes search; MusicBrainz Cover Art Archive |
 | Glide | Coil 3 (+ Deezer artist images) |
 | Room / WorkManager | Room + DataStore; automatic backups run on app start when due |
 | Product Sans | Google Sans (OFL) and Roboto Mono (OFL) |
@@ -109,7 +112,9 @@ Measurements were taken from UI-automator dumps of both apps on the same emulato
 
 ### Known differences
 
-* No Play Billing: every paid feature is unlocked and the drawer's purchase card is omitted.
+* No Play Billing: every paid feature is unlocked and the drawer's purchase card is omitted. The Music+ features
+  (32-band EQ, AutoEq, custom decoder, tags and covers download) are all included.
+* Oto's decoder also covers Opus and FLAC; here those use Android's own decoders. DSD is converted to PCM (no DoP).
 * Visual identity is this app's own: icons, widget artwork, launcher icon and font
   (Google Sans instead of the proprietary Product Sans) are not copied from Oto.
 * Cast was verified up to device discovery on the emulator (no Cast device was available on

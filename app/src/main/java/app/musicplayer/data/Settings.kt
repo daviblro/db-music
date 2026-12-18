@@ -99,6 +99,13 @@ data class AppSettings(
     val lockPitch: Boolean = false,
     val autoBackup: Boolean = false,
     val backupFrequency: Int = 0,
+    /** Plays APE, WavPack and DSD files through the bundled native decoder (applies on restart). */
+    val customDecoder: Boolean = true,
+    /** AutoEq headphone model ("" = no correction) and its parametric profile, see AutoEq.kt. */
+    val autoEqName: String = "",
+    val autoEqProfile: String = "",
+    /** Folders (SAF tree URIs, one per line) scanned for APE, WavPack and DSD files. */
+    val extraFolders: List<String> = emptyList(),
 )
 
 class SettingsStore(private val context: Context, scope: CoroutineScope) {
@@ -155,6 +162,10 @@ class SettingsStore(private val context: Context, scope: CoroutineScope) {
         val lockPitch = booleanPreferencesKey("lock_pitch")
         val autoBackup = booleanPreferencesKey("auto_backup")
         val backupFreq = intPreferencesKey("backup_freq")
+        val customDecoder = booleanPreferencesKey("custom_decoder")
+        val autoEqName = stringPreferencesKey("autoeq_name")
+        val autoEqProfile = stringPreferencesKey("autoeq_profile")
+        val extraFolders = stringPreferencesKey("extra_folders")
     }
 
     val state: StateFlow<AppSettings> = context.dataStore.data.map { p -> read(p) }
@@ -215,6 +226,10 @@ class SettingsStore(private val context: Context, scope: CoroutineScope) {
             lockPitch = p[K.lockPitch] ?: d.lockPitch,
             autoBackup = p[K.autoBackup] ?: d.autoBackup,
             backupFrequency = p[K.backupFreq] ?: d.backupFrequency,
+            customDecoder = p[K.customDecoder] ?: d.customDecoder,
+            autoEqName = p[K.autoEqName] ?: d.autoEqName,
+            autoEqProfile = p[K.autoEqProfile] ?: d.autoEqProfile,
+            extraFolders = p[K.extraFolders]?.split('\n')?.filter { it.isNotBlank() } ?: d.extraFolders,
         )
     }
 
@@ -276,6 +291,11 @@ class SettingsStore(private val context: Context, scope: CoroutineScope) {
     fun setLockPitch(v: Boolean) = set(K.lockPitch, v)
     fun setAutoBackup(v: Boolean) = set(K.autoBackup, v)
     fun setBackupFrequency(v: Int) = set(K.backupFreq, v)
+    fun setCustomDecoder(v: Boolean) = set(K.customDecoder, v)
+    fun setExtraFolders(v: List<String>) = set(K.extraFolders, v.joinToString("\n"))
+    fun setAutoEq(name: String, profile: String) {
+        ioScope.launch { context.dataStore.edit { it[K.autoEqName] = name; it[K.autoEqProfile] = profile } }
+    }
 
     /** Raw preference snapshot used by backup (name -> "type:value"). */
     suspend fun exportAll(): Map<String, String> =

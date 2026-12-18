@@ -23,8 +23,11 @@ data class Song(
     val genre: String,
     val composer: String,
     val bitrate: Int,
+    /** Storage Access Framework document, for files MediaStore does not index as audio (see ExtraFormats). */
+    val docUri: String = "",
 ) {
-    val uri: Uri get() = ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id)
+    val uri: Uri get() = if (docUri.isNotEmpty()) Uri.parse(docUri) else ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id)
+    val isDocument: Boolean get() = docUri.isNotEmpty()
     val artUri: Uri get() = albumArtUri(albumId)
     val folder: String get() = path.substringBeforeLast('/', "")
     val fileName: String get() = path.substringAfterLast('/')
@@ -62,7 +65,7 @@ data class Folder(val path: String, val songs: List<Song>) {
 data class Playlist(val id: Long, val name: String, val songs: List<Song>, val created: Long)
 
 fun albumArtUri(albumId: Long): Uri =
-    ContentUris.withAppendedId(Uri.parse("content://media/external/audio/albumart"), albumId)
+    CoverStore.uri(albumId) ?: ContentUris.withAppendedId(Uri.parse("content://media/external/audio/albumart"), albumId)
 
 enum class SortKey(val label: String) {
     NAME("NAME"), ARTIST("ARTIST"), ALBUM("ALBUM"), YEAR("YEAR"),

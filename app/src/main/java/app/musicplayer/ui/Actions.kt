@@ -51,6 +51,8 @@ class UiActions(
     var addToPlaylist by mutableStateOf<List<Song>?>(null)
     var details by mutableStateOf<Song?>(null)
     var deleteSongs by mutableStateOf<List<Song>?>(null)
+    /** Album whose cover is being fetched from the Cover Art Archive. */
+    var fetchCoverFor by mutableStateOf<app.musicplayer.data.Album?>(null)
     var playerExpanded by mutableStateOf(false)
     var queueOpen by mutableStateOf(false)
     var sleepTimerOpen by mutableStateOf(false)

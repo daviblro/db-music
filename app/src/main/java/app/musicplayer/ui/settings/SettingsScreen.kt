@@ -66,6 +66,7 @@ import app.musicplayer.App
 import app.musicplayer.BuildConfig
 import app.musicplayer.data.BackupManager
 import app.musicplayer.data.BottomTab
+import app.musicplayer.data.ExtraFormats
 import app.musicplayer.data.HomeRow
 import app.musicplayer.data.NowPlayingTheme
 import app.musicplayer.data.Palette
@@ -245,9 +246,13 @@ private fun LibraryPage() {
     val s by app.settings.state.collectAsState()
     val blacklist by app.db.dao().blacklist().collectAsState(initial = emptyList())
     var editSep by remember { mutableStateOf<Boolean?>(null) } // true = artists, false = genres
+    var extraFolders by remember { mutableStateOf(false) }
     SettingsPageScaffold("Library", "What counts as music, and how tags are read.") {
         group("Folders") {
             ClickRow("Blacklist", "Songs from the blacklisted folders will be hidden from your library", if (blacklist.isEmpty()) null else "${blacklist.size}") { actions.navigate(Routes.settings("blacklist")) }
+            Divider()
+            ClickRow("Extra formats folders", "Folders with APE, WavPack and DSD files. Android doesn't list these as music, so pick where they are.",
+                if (s.extraFolders.isEmpty()) null else "${s.extraFolders.size}") { extraFolders = true }
         }
         group("Tags") {
             SwitchRow("Multiple artists", "Split artist and album-artist tags with (, & ;) separators.", s.multipleArtists, onChange = app.settings::setMultipleArtists)
@@ -266,6 +271,7 @@ private fun LibraryPage() {
             ChoiceRow("Minimum duration", "Hide songs shorter than this", listOf(0 to "Off", 10 to "10s", 30 to "30s", 60 to "1m", 120 to "2m"), s.minDurationSec, app.settings::setMinDuration)
         }
     }
+    if (extraFolders) ExtraFoldersDialog { extraFolders = false }
     editSep?.let { artists ->
         val chars = listOf(',', ';', '&', '/', '|', '+')
         var sel by remember { mutableStateOf((if (artists) s.artistSeparators else s.genreSeparators).toSet()) }
@@ -406,6 +412,8 @@ private fun AudioPage() {
         }
         group("Engine") {
             ChoiceRow("Playback engine", "Select the Enhanced engine for best quality and broadest format support.", listOf("enhanced" to "Enhanced", "system" to "System"), s.engine, app.settings::setEngine)
+            Divider()
+            SwitchRow("Custom decoder", "Plays Monkey's Audio (APE), WavPack and DSD (DSF, DFF) files. Restart to apply.", s.customDecoder, onChange = app.settings::setCustomDecoder)
             Divider()
             val bands = s.eqBands.split(',').count { it.isNotBlank() }.let { if (it in listOf(10, 16, 32)) it else 10 }
             ChoiceRow("EQ Band Count", "More bands = finer tone control, slightly more CPU.", listOf(10 to "10 bands", 16 to "16 bands", 32 to "32 bands"), bands) { n ->
@@ -552,3 +560,43 @@ fun AboutScreen() {
 
 @Suppress("unused")
 private val unusedPadding = PaddingValues(0.dp)
+
+/** Lists the Storage Access Framework folders scanned for APE, WavPack and DSD files. */
+@Composable
+private fun ExtraFoldersDialog(onClose: () -> Unit) {
+    val app = App.instance
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val s by app.settings.state.collectAsState()
+    val pick = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) {
+            runCatching {
+                ctx.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+            }.recoverCatching { ctx.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            if (uri.toString() !in s.extraFolders) app.settings.setExtraFolders(s.extraFolders + uri.toString())
+        }
+    }
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("Extra formats folders") },
+        text = {
+            Column {
+                Text("APE, WavPack and DSD files in these folders (and their subfolders) are added to your library.",
+                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (s.extraFolders.isEmpty()) Text("No folders yet", modifier = Modifier.padding(top = 12.dp))
+                s.extraFolders.forEach { f ->
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp)) {
+                        val label = runCatching { android.provider.DocumentsContract.getTreeDocumentId(android.net.Uri.parse(f)) }.getOrDefault(f)
+                        Text(ExtraFormats.pathFor(label).removePrefix("/storage/emulated/0/").ifEmpty { "Internal storage" },
+                            modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+                        TextButton(onClick = {
+                            runCatching { ctx.contentResolver.releasePersistableUriPermission(android.net.Uri.parse(f), android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+                            app.settings.setExtraFolders(s.extraFolders - f)
+                        }) { Text("Remove") }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { pick.launch(null) }) { Text("Add folder") } },
+        dismissButton = { TextButton(onClick = onClose) { Text("Done") } },
+    )
+}

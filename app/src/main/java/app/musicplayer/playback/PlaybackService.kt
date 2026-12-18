@@ -16,6 +16,8 @@ import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import app.musicplayer.playback.decoder.NativeAudioExtractor
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
@@ -97,6 +99,9 @@ class PlaybackService : MediaLibraryService() {
                 .build()
     }.setEnableAudioFloatOutput(false)
 
+    /** Progressive sources whose extractors include the native APE / WavPack / DSD decoder. */
+    private fun mediaSources() = DefaultMediaSourceFactory(this, NativeAudioExtractor.factory(this, app.settings.state.value.customDecoder))
+
     private val noisyReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             when (intent.action) {
@@ -110,7 +115,7 @@ class PlaybackService : MediaLibraryService() {
 
     override fun onCreate() {
         super.onCreate()
-        player = ExoPlayer.Builder(this, renderers())
+        player = ExoPlayer.Builder(this, renderers(), mediaSources())
             .setAudioAttributes(musicAttributes, true)
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_LOCAL)
@@ -258,7 +263,7 @@ class PlaybackService : MediaLibraryService() {
     private fun startCrossfade(left: Long) {
         val item = player.currentMediaItem ?: return
         val pos = player.currentPosition
-        val t = ExoPlayer.Builder(this, renderers()).setAudioAttributes(musicAttributes, false).build()
+        val t = ExoPlayer.Builder(this, renderers(), mediaSources()).setAudioAttributes(musicAttributes, false).build()
         tail = t
         t.setMediaItem(item)
         t.playbackParameters = player.playbackParameters
@@ -295,7 +300,7 @@ class PlaybackService : MediaLibraryService() {
         player.playbackParameters = PlaybackParameters(s.speed, pitch)
         val freqs = EffectsParams.freqs
         val gains = s.eqBands.split(',').mapNotNull { it.toFloatOrNull() }
-        val key = "${s.eqEnabled}|${s.eqBands}|${s.bassBoost}|${s.virtualizer}|${s.loudness}"
+        val key = "${s.eqEnabled}|${s.eqBands}|${s.bassBoost}|${s.virtualizer}|${s.loudness}|${s.autoEqProfile}"
         if (key != lastEqKey) {
             lastEqKey = key
             EffectsParams.enabled = s.eqEnabled
@@ -308,6 +313,7 @@ class PlaybackService : MediaLibraryService() {
             EffectsParams.bassBoost = s.bassBoost
             EffectsParams.surround = s.virtualizer
             EffectsParams.volumeBoost = s.loudness
+            EffectsParams.correction = if (s.autoEqName.isBlank()) null else AutoEq.Profile.decode(s.autoEqProfile)
             EffectsParams.bump()
         }
         EffectsParams.bypass = s.engine == "system"

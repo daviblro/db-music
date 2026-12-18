@@ -63,6 +63,15 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     buildFeatures { compose = true; buildConfig = true }
+
+    // Native "custom decoder": Monkey's Audio, WavPack and DSD (src/main/cpp)
+    ndkVersion = "29.0.14206865"
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+            version = "4.1.2"
+        }
+    }
 }
 
 // <appDisplayName>-<version>.apk, the name the release workflow publishes and the updater looks for

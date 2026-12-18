@@ -2,12 +2,27 @@
 
 ## Build
 
-Requirements: JDK 21 and the Android SDK with `platforms;android-37.2`.
+Requirements: JDK 21 and the Android SDK with `platforms;android-37.2`, `ndk;29.0.14206865` and `cmake;4.1.2`
+(the native decoders).
 
 ```
 ./gradlew :app:assembleDebug          # app/build/outputs/apk/debug/<appDisplayName>-<version>-debug.apk
 ./gradlew :app:testDebugUnitTest :app:lintDebug
 ```
+
+## Native decoders (`app/src/main/cpp`)
+
+`libaudiodecoders.so` decodes Monkey's Audio, WavPack and DSD to float PCM for `NativeAudioExtractor`, which Media3
+tries before its own extractors. It is built from vendored sources under `third_party/`: WavPack 5.9.0
+(github.com/dbry/WavPack) and the Monkey's Audio SDK 13.70 (monkeysaudio.com), both BSD-3-Clause. DSD is decimated
+to 88.2/96 kHz by `dsd.cpp` (DSF, DFF without DST compression, and WavPack DSD).
+
+Android's media scanner doesn't index these formats (they are stored as `application/octet-stream`), so the app finds
+them in folders the user picks through the Storage Access Framework (`ExtraFormats`).
+
+To check decoding on a device without the app, build the command-line test with
+`-DBUILD_DECODER_TEST=ON` (CMake, the NDK toolchain file and an ABI), push `decoder_test` and run
+`decoder_test <file> <out.f32> [seekSeconds]`: it prints format and tags and writes interleaved float32 samples.
 
 The version (`appVersionName`), the display name used in file names and release titles (`appDisplayName`) and the
 repository the updater reads (`updateRepo`) live in `gradle.properties`. The version code is derived from the version,

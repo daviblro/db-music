@@ -67,11 +67,22 @@ class MediaRepository(
 
     init {
         context.contentResolver.registerContentObserver(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, true, observer)
+        // Picking or removing an extra formats folder rescans.
+        scope.launch {
+            var first = true
+            settings.state.map { it.extraFolders }.distinctUntilChanged().collect { if (!first) refresh(); first = false }
+        }
     }
 
     fun refresh() {
         scope.launch {
-            raw.value = withContext(Dispatchers.IO) { runCatching { query(context.contentResolver) }.getOrDefault(emptyList()) }
+            raw.value = withContext(Dispatchers.IO) {
+                val media = runCatching { query(context.contentResolver) }.getOrDefault(emptyList())
+                val paths = media.mapTo(HashSet()) { it.path }
+                // Files a folder grant found that MediaStore does not already list as audio
+                val extra = runCatching { ExtraFormats.scan(context, settings.state.value.extraFolders) }.getOrDefault(emptyList())
+                media + extra.filter { it.path !in paths }
+            }
             loaded.value = true
         }
     }

@@ -12,8 +12,12 @@ see [docs/REA-SPEC.md](docs/REA-SPEC.md). No code, images or branding from that 
 * Now playing: swipe-to-skip artwork, seek bar, repeat/shuffle, song info line, optional volume
   slider, lyrics view (synced LRC with tap-to-seek), favourites, queue with drag reorder,
   sleep timer (dial, presets, finish current song), speed and pitch.
-* Equalizer with 10/16/32 bands and 22 presets, bass boost, surround and volume boost.
-* Tag editor and lyrics editor that write into the audio file.
+* Equalizer with 10/16/32 bands and 22 presets, bass boost, surround and volume boost, and AutoEq
+  headphone correction curves.
+* Plays Monkey's Audio (APE), WavPack and DSD (DSF/DFF) with built-in decoders, besides the formats
+  Android supports.
+* Tag editor and lyrics editor that write into the audio file; tags from MusicBrainz, Deezer or
+  iTunes and covers from the Cover Art Archive.
 * Listening stats (totals, streaks, heat map, top songs/albums/artists) and search with history.
 * Playlists: create, rename, reorder, import/export `.m3u`, smart lists.
 * Settings: themes (light/dark/system, Material You, AMOLED, palettes), now-playing themes,
@@ -26,7 +30,8 @@ see [docs/REA-SPEC.md](docs/REA-SPEC.md). No code, images or branding from that 
 
 ## Build
 
-Requirements: JDK 21 and the Android SDK with platform 37.2 (`platforms;android-37.2`).
+Requirements: JDK 21 and the Android SDK with platform 37.2 (`platforms;android-37.2`), NDK 29.0.14206865 and
+CMake 4.1.2.
 
 ```powershell
 ./gradlew :app:assembleDebug
@@ -39,5 +44,5 @@ updates itself from them (**Settings › About › Check for updates**). See [do
 
 ## Licences
 
-Fonts: Google Sans and Roboto Mono, both under the SIL Open Font License
-([docs/licenses](docs/licenses)).
+Fonts: Google Sans and Roboto Mono, both under the SIL Open Font License. Decoders: WavPack and the Monkey's Audio
+SDK, both BSD-3-Clause. AutoEq data (fetched at run time) is MIT. Texts in [docs/licenses](docs/licenses).

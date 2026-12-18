@@ -31,6 +31,8 @@ object EffectsParams {
     @Volatile var surround = 0
     /** 0..1000 -> up to +12 dB */
     @Volatile var volumeBoost = 0
+    /** AutoEq headphone correction, applied before the equalizer (null = none). */
+    @Volatile var correction: AutoEq.Profile? = null
     @Volatile var version = 0
 
     fun bump() { version++ }
@@ -49,10 +51,10 @@ private class Biquad {
         a1 = -2 * cos(w) / a0; a2 = (1 - alpha / a) / a0
     }
 
-    fun lowShelf(fs: Double, f0: Double, db: Double) {
+    fun lowShelf(fs: Double, f0: Double, db: Double, q: Double = 1 / sqrt(2.0)) {
         val a = 10.0.pow(db / 40)
         val w = 2 * PI * f0 / fs
-        val alpha = sin(w) / 2 * sqrt(2.0)
+        val alpha = sin(w) / (2 * q)
         val cw = cos(w); val sa = 2 * sqrt(a) * alpha
         val a0 = (a + 1) + (a - 1) * cw + sa
         b0 = a * ((a + 1) - (a - 1) * cw + sa) / a0
@@ -60,6 +62,19 @@ private class Biquad {
         b2 = a * ((a + 1) - (a - 1) * cw - sa) / a0
         a1 = -2 * ((a - 1) + (a + 1) * cw) / a0
         a2 = ((a + 1) + (a - 1) * cw - sa) / a0
+    }
+
+    fun highShelf(fs: Double, f0: Double, db: Double, q: Double) {
+        val a = 10.0.pow(db / 40)
+        val w = 2 * PI * f0 / fs
+        val alpha = sin(w) / (2 * q)
+        val cw = cos(w); val sa = 2 * sqrt(a) * alpha
+        val a0 = (a + 1) - (a - 1) * cw + sa
+        b0 = a * ((a + 1) + (a - 1) * cw + sa) / a0
+        b1 = -2 * a * ((a - 1) + (a + 1) * cw) / a0
+        b2 = a * ((a + 1) + (a - 1) * cw - sa) / a0
+        a1 = 2 * ((a - 1) - (a + 1) * cw) / a0
+        a2 = ((a + 1) - (a - 1) * cw - sa) / a0
     }
 
     fun process(x: Double, ch: Int): Double {
@@ -73,12 +88,14 @@ private class Biquad {
 }
 
 /**
- * The "enhanced" DSP chain: N-band graphic EQ, bass shelf, stereo widening and a gain stage
+ * The "enhanced" DSP chain: AutoEq headphone correction, N-band graphic EQ, bass shelf, stereo widening and a gain stage
  * followed by a simple look-ahead-free soft limiter. Works on 16-bit PCM and float PCM.
  */
 @UnstableApi
 class EffectsProcessor : BaseAudioProcessor() {
     private var filters: Array<Biquad> = emptyArray()
+    private var correction: Array<Biquad> = emptyArray()
+    private var correctionGain = 1.0
     private val bass = Biquad()
     private var builtVersion = -1
     private var limiterGain = 1.0
@@ -100,6 +117,14 @@ class EffectsProcessor : BaseAudioProcessor() {
             Biquad().apply { peaking(fs, f[i].toDouble().coerceAtMost(fs * 0.45), q, g.getOrElse(i) { 0f }.toDouble()) }
         }
         bass.lowShelf(fs, 120.0, EffectsParams.bassBoost / 1000.0 * 12.0)
+        val profile = EffectsParams.correction
+        correction = profile?.filters?.map { f ->
+            val fc = f.fc.coerceAtMost(fs * 0.45)
+            Biquad().apply {
+                when (f.type) { 'L' -> lowShelf(fs, fc, f.gainDb, f.q); 'H' -> highShelf(fs, fc, f.gainDb, f.q); else -> peaking(fs, fc, f.q, f.gainDb) }
+            }
+        }?.toTypedArray() ?: emptyArray()
+        correctionGain = 10.0.pow((profile?.preampDb ?: 0.0) / 20)
         builtVersion = EffectsParams.version
     }
 
@@ -107,7 +132,8 @@ class EffectsProcessor : BaseAudioProcessor() {
         val remaining = inputBuffer.remaining()
         if (remaining == 0) return
         val out = replaceOutputBuffer(remaining)
-        val active = !EffectsParams.bypass && (EffectsParams.enabled || EffectsParams.bassBoost > 0 || EffectsParams.surround > 0 || EffectsParams.volumeBoost > 0)
+        val active = !EffectsParams.bypass && (EffectsParams.enabled || EffectsParams.bassBoost > 0 || EffectsParams.surround > 0 ||
+            EffectsParams.volumeBoost > 0 || EffectsParams.correction != null)
         if (!active) {
             out.put(inputBuffer); out.flip(); return
         }
@@ -118,6 +144,8 @@ class EffectsProcessor : BaseAudioProcessor() {
         val frames = remaining / (bytesPer * channels)
         val src = inputBuffer.order(ByteOrder.nativeOrder())
         val eqOn = EffectsParams.enabled
+        val corr = correction
+        val corrGain = correctionGain
         val bassOn = EffectsParams.bassBoost > 0
         val width = 1.0 + EffectsParams.surround / 1000.0 * 1.5
         val gain = 10.0.pow(EffectsParams.volumeBoost / 1000.0 * 12.0 / 20.0)
@@ -128,6 +156,7 @@ class EffectsProcessor : BaseAudioProcessor() {
             }
             for (c in 0 until channels) {
                 var x = frame[c]
+                if (corr.isNotEmpty()) { x *= corrGain; for (f in corr) x = f.process(x, c) }
                 if (eqOn) for (f in filters) x = f.process(x, c)
                 if (bassOn) x = bass.process(x, c)
                 frame[c] = x * gain
@@ -150,5 +179,5 @@ class EffectsProcessor : BaseAudioProcessor() {
         out.flip()
     }
 
-    override fun onFlush() { filters.forEach { it.reset() }; bass.reset(); limiterGain = 1.0 }
+    override fun onFlush() { filters.forEach { it.reset() }; correction.forEach { it.reset() }; bass.reset(); limiterGain = 1.0 }
 }

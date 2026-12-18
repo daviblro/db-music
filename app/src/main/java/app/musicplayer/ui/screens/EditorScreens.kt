@@ -8,6 +8,7 @@ import android.provider.MediaStore
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -25,7 +26,11 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material.icons.outlined.ContentPaste
+import androidx.compose.material.icons.outlined.HideImage
+import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.ImageSearch
 import androidx.compose.material.icons.outlined.FileOpen
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
@@ -63,7 +68,8 @@ private fun rememberWriteAccess(onGranted: () -> Unit): (Song) -> Unit {
     val ctx = LocalContext.current
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { if (it.resultCode == Activity.RESULT_OK) onGranted() }
     return { song ->
-        if (Build.VERSION.SDK_INT >= 30) {
+        // Folder-granted documents are already writable; MediaStore songs need the consent dialog.
+        if (Build.VERSION.SDK_INT >= 30 && !song.isDocument) {
             val req = MediaStore.createWriteRequest(ctx.contentResolver, listOf(song.uri))
             launcher.launch(IntentSenderRequest.Builder(req.intentSender).build())
         } else onGranted()
@@ -80,11 +86,21 @@ fun TagEditorScreen(id: Long) {
     val values = remember { mutableStateMapOf<String, String>() }
     val original = remember { mutableStateMapOf<String, String>() }
     var discard by remember { mutableStateOf(false) }
-    LaunchedEffect(id) { TagWriter.read(ctx, song).let { values.putAll(it); original.putAll(it) } }
-    val changed = TagWriter.FIELDS.keys.count { (values[it] ?: "") != (original[it] ?: "") }
+    var embedded by remember { mutableStateOf<ByteArray?>(null) }
+    var coverEdit by remember { mutableStateOf<TagWriter.CoverEdit?>(null) }
+    var tagSearch by remember { mutableStateOf(false) }
+    var coverSearch by remember { mutableStateOf(false) }
+    LaunchedEffect(id) {
+        TagWriter.read(ctx, song).let { values.putAll(it); original.putAll(it) }
+        embedded = TagWriter.readCover(ctx, song)
+    }
+    val pickImage = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) ctx.contentResolver.openInputStream(uri)?.use { it.readBytes() }?.let { coverEdit = TagWriter.CoverEdit(it) }
+    }
+    val changed = TagWriter.FIELDS.keys.count { (values[it] ?: "") != (original[it] ?: "") } + (if (coverEdit != null) 1 else 0)
     val write = rememberWriteAccess {
         app.scope.launch {
-            val r = TagWriter.write(ctx, song, values.filterKeys { it in TagWriter.FIELDS.keys })
+            val r = TagWriter.write(ctx, song, values.filterKeys { it in TagWriter.FIELDS.keys }, coverEdit)
             actions.toast(if (r.isSuccess) "Tags saved successfully" else "Error: ${r.exceptionOrNull()?.message}")
             if (r.isSuccess) { kotlinx.coroutines.delay(800); app.repository.refresh(); actions.nav.popBackStack() }
         }
@@ -96,12 +112,19 @@ fun TagEditorScreen(id: Long) {
         }
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 17.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 10.dp)) {
-                Artwork(song.artUri, Modifier.size(80.dp), RoundedCornerShape(13.dp))
+                val shown: Any? = coverEdit?.let { it.bytes } ?: embedded ?: song.artUri
+                Artwork(shown, Modifier.size(80.dp), RoundedCornerShape(13.dp))
                 Spacer(Modifier.width(13.dp))
                 Column {
                     Text(song.fileName, style = MaterialTheme.typography.titleMedium)
                     Text(song.path, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
+            }
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                AssistChip(onClick = { tagSearch = true }, label = { Text("Download tags") }, leadingIcon = { Icon(Icons.Outlined.CloudDownload, null) })
+                AssistChip(onClick = { pickImage.launch("image/*") }, label = { Text("Change cover") }, leadingIcon = { Icon(Icons.Outlined.Image, null) })
+                AssistChip(onClick = { coverSearch = true }, label = { Text("Fetch cover art") }, leadingIcon = { Icon(Icons.Outlined.ImageSearch, null) })
+                if ((coverEdit?.bytes ?: embedded) != null) AssistChip(onClick = { coverEdit = TagWriter.CoverEdit(null) }, label = { Text("Remove") }, leadingIcon = { Icon(Icons.Outlined.HideImage, null) })
             }
             TagWriter.FIELDS.keys.forEach { label ->
                 OutlinedTextField(
@@ -113,6 +136,15 @@ fun TagEditorScreen(id: Long) {
             Spacer(Modifier.height(20.dp))
         }
     }
+    if (tagSearch) TagSearchDialog(
+        initialQuery = listOf(values["Title"] ?: song.title, values["Artist"] ?: song.artist).filter { it.isNotBlank() && it != "Unknown" }.joinToString(" "),
+        onPick = { m -> values.putAll(m.fields()); tagSearch = false },
+        onClose = { tagSearch = false },
+    )
+    if (coverSearch) CoverSearchDialog(
+        album = values["Album"] ?: song.album, artist = (values["Album artist"] ?: "").ifBlank { values["Artist"] ?: song.artist },
+        onPick = { coverEdit = TagWriter.CoverEdit(it) }, onClose = { coverSearch = false },
+    )
     if (discard) AlertDialog(
         onDismissRequest = { discard = false },
         title = { Text("Discard changes?") }, text = { Text("You haven't saved.") },

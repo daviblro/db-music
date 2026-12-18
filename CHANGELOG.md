@@ -10,6 +10,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); ver
 
 ## Unreleased
 
+### Added
+
+- **AutoEq** headphone correction on the **Equalizer** screen: pick your headphones from thousands of measured
+  models and their correction curve is applied before your own EQ settings.
+- Plays Monkey's Audio (APE), WavPack and DSD (DSF, DFF) files. Android doesn't list these formats in its music
+  library, so add the folders that hold them in **Settings › Library › Extra formats folders**. The decoder can be
+  turned off in **Settings › Audio**.
+- **Tag editor** can download tags from MusicBrainz, Deezer or iTunes, and change, fetch or remove the cover saved
+  in the song file.
+- **Fetch cover art** in an album's menu finds the album's cover on the MusicBrainz Cover Art Archive and shows it
+  in the app without changing the files.
+
 ## [0.1.0] - 2026-12-18
 
 ### Added

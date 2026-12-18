@@ -1,5 +1,7 @@
 package app.musicplayer.ui.player
 
+import app.musicplayer.playback.decoder.NativeDecoder
+
 import android.content.Context
 import android.media.AudioManager
 import android.media.MediaExtractor
@@ -275,7 +277,9 @@ private fun VolumeRow() {
 private fun formatInfo(ctx: Context, song: Song): String {
     var sampleRate = 0
     var bitrate = song.bitrate
-    runCatching {
+    if (song.fileName.substringAfterLast('.').lowercase() in NativeDecoder.EXTENSIONS) {
+        NativeDecoder.open(ctx, song.uri)?.use { sampleRate = it.sampleRate }
+    } else runCatching {
         val ex = MediaExtractor()
         ex.setDataSource(ctx, song.uri, null)
         for (i in 0 until ex.trackCount) {

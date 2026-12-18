@@ -141,8 +141,9 @@ fun EqualizerScreen() {
                 }
             }
         }
+        item { HeadphonesCard() }
         item {
-            Surface(shape = RoundedCornerShape(23.dp), color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth().padding(horizontal = 13.dp)) {
+            Surface(shape = RoundedCornerShape(23.dp), color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth().padding(horizontal = 13.dp, vertical = 6.dp)) {
                 Column {
                     EffectRow("Bass boost", "Lifts the bottom two octaves without touching the rest of the curve.", s.bassBoost, app.settings::setBassBoost)
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))

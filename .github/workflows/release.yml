@@ -124,7 +124,7 @@ jobs:
           java-version: 21
       - uses: android-actions/setup-android@v3
         with:
-          packages: platform-tools platforms;android-37.2 build-tools;36.0.0
+          packages: platform-tools platforms;android-37.2 build-tools;36.0.0 ndk;29.0.14206865 cmake;4.1.2
       - uses: gradle/actions/setup-gradle@v5
 
       - name: Test and build

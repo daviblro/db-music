@@ -28,6 +28,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Album
+import androidx.compose.material.icons.outlined.HideImage
+import androidx.compose.material.icons.outlined.ImageSearch
+import app.musicplayer.data.CoverStore
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Favorite
@@ -219,8 +222,22 @@ fun LibraryMenus() {
                     MenuItem(Icons.Default.Album, "Go to album") { actions.openAlbum(album.id) },
                     MenuItem(Icons.Outlined.SupervisorAccount, "Go to album artist") { actions.openAlbumArtist(album.artist) },
                 ),
+                listOfNotNull(
+                    MenuItem(Icons.Outlined.ImageSearch, "Fetch cover art") { actions.fetchCoverFor = album },
+                    if (CoverStore.has(album.id)) MenuItem(Icons.Outlined.HideImage, "Remove downloaded cover") {
+                        CoverStore.remove(album.id); app.repository.refresh(); actions.toast("Cover removed")
+                    } else null,
+                ),
                 listOf(MenuItem(Icons.Default.Delete, "Delete from device") { actions.deleteSongs = album.songs }),
             ),
+        )
+    }
+
+    actions.fetchCoverFor?.let { album ->
+        CoverSearchDialog(
+            album = album.title, artist = album.artist,
+            onPick = { bytes -> CoverStore.set(album.id, bytes); app.repository.refresh(); actions.toast("Cover saved") },
+            onClose = { actions.fetchCoverFor = null },
         )
     }
 
@@ -267,10 +284,24 @@ fun LibraryMenus() {
     }
     val ctx = LocalContext.current
     actions.deleteSongs?.let { songs ->
-        if (Build.VERSION.SDK_INT >= 30) {
+        if (songs.all { it.isDocument }) {
+            // Files from an extra formats folder: deleted through the folder grant after a plain confirmation
+            AlertDialog(
+                onDismissRequest = { actions.deleteSongs = null },
+                title = { Text(if (songs.size == 1) "Delete song" else "Delete ${songs.size} songs") },
+                text = { Text("Are you sure you want to delete...\n" + songs.take(5).joinToString("\n") { it.title }) },
+                confirmButton = {
+                    TextButton(onClick = {
+                        songs.forEach { s -> runCatching { android.provider.DocumentsContract.deleteDocument(ctx.contentResolver, s.uri) } }
+                        app.repository.refresh(); actions.deleteSongs = null; actions.toast("Deleted")
+                    }) { Text("Delete") }
+                },
+                dismissButton = { TextButton(onClick = { actions.deleteSongs = null }) { Text("Cancel") } },
+            )
+        } else if (Build.VERSION.SDK_INT >= 30) {
             androidx.compose.runtime.LaunchedEffect(songs) {
                 actions.deleteSongs = null
-                val req = MediaStore.createDeleteRequest(ctx.contentResolver, songs.map { it.uri })
+                val req = MediaStore.createDeleteRequest(ctx.contentResolver, songs.filterNot { it.isDocument }.map { it.uri })
                 deleteLauncher.launch(IntentSenderRequest.Builder(req.intentSender).build())
             }
         } else {
