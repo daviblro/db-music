@@ -10,6 +10,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); ver
 
 ## Unreleased
 
+## [0.1.1] - 2026-12-18
+
 ### Fixed
 
 - Songs show their own cover art. Songs without an album tag in the same folder all showed the same cover.
