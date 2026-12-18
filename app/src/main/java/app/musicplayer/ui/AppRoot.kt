@@ -65,6 +65,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
@@ -259,7 +261,9 @@ fun SearchPill(onMenu: () -> Unit) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onMenu, modifier = Modifier.padding(start = 3.dp)) { Icon(Icons.Default.Menu, "Open navigation drawer") }
             Text("Search your music", style = MaterialTheme.typography.titleMedium.copy(fontSize = 16.sp), color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f).padding(start = 3.dp))
-            IconButton(onClick = { openOutputSwitcher(ctx) }, modifier = Modifier.padding(end = 3.dp)) {
+            var showCast by remember { mutableStateOf(false) }
+            if (showCast) CastSheet { showCast = false }
+            IconButton(onClick = { showCast = true }, modifier = Modifier.padding(end = 3.dp)) {
                 Icon(Icons.Default.Cast, "Play on…", tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }

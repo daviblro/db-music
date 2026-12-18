@@ -30,6 +30,11 @@ import app.musicplayer.data.db.PlayEvent
 import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
+import androidx.media3.cast.CastPlayer
+import androidx.media3.cast.SessionAvailabilityListener
+import androidx.media3.common.MimeTypes
+import app.musicplayer.cast.LocalMediaServer
+import com.google.android.gms.cast.framework.CastContext
 import com.google.common.util.concurrent.SettableFuture
 import app.musicplayer.widgets.WidgetState
 import app.musicplayer.widgets.Widgets
@@ -75,6 +80,21 @@ class PlaybackService : MediaLibraryService() {
     private var listenedMs = 0L
     private var lastTick = 0L
     private var crossfadeJob: Job? = null
+    /** Second decoder that keeps playing the outgoing track while the next one fades in. */
+    private var tail: ExoPlayer? = null
+    private val systemEffects = SystemEffects()
+    private var castPlayer: CastPlayer? = null
+    private var mediaServer: LocalMediaServer? = null
+    /** The player the session currently drives: the local ExoPlayer, or the Cast device. */
+    private val active: Player get() = session?.player ?: player
+    private val musicAttributes = AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build()
+
+    private fun renderers() = object : DefaultRenderersFactory(this) {
+        override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): AudioSink =
+            DefaultAudioSink.Builder(context)
+                .setAudioProcessors(arrayOf(EffectsProcessor()))
+                .build()
+    }.setEnableAudioFloatOutput(false)
 
     private val noisyReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -89,18 +109,8 @@ class PlaybackService : MediaLibraryService() {
 
     override fun onCreate() {
         super.onCreate()
-        val renderers = object : DefaultRenderersFactory(this) {
-            override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): AudioSink =
-                DefaultAudioSink.Builder(context)
-                    .setAudioProcessors(arrayOf(EffectsProcessor()))
-                    .build()
-        }.setEnableAudioFloatOutput(false)
-
-        player = ExoPlayer.Builder(this, renderers)
-            .setAudioAttributes(
-                AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(),
-                true,
-            )
+        player = ExoPlayer.Builder(this, renderers())
+            .setAudioAttributes(musicAttributes, true)
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_LOCAL)
             .build()
@@ -117,6 +127,11 @@ class PlaybackService : MediaLibraryService() {
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 lastTick = System.currentTimeMillis()
+                if (!isPlaying && !player.playWhenReady) dropTail()
+            }
+
+            override fun onAudioSessionIdChanged(audioSessionId: Int) {
+                systemEffects.apply(audioSessionId, app.settings.state.value.engine == "system")
             }
 
             override fun onEvents(p: Player, events: Player.Events) {
@@ -132,6 +147,9 @@ class PlaybackService : MediaLibraryService() {
             .setSessionActivity(intent)
             .build()
 
+        setupCast()
+        scope.launch { app.db.dao().favoriteIds().collect { favoriteIds = it.toSet(); pushWidgets() } }
+
         ContextCompat.registerReceiver(this, noisyReceiver, IntentFilter(AudioManager.ACTION_HEADSET_PLUG), ContextCompat.RECEIVER_EXPORTED)
 
         scope.launch {
@@ -146,25 +164,116 @@ class PlaybackService : MediaLibraryService() {
                 if (player.isPlaying) listenedMs += now - lastTick
                 lastTick = now
                 val cf = app.settings.state.value.crossfadeSec * 1000L
-                if (cf > 0 && player.isPlaying && player.duration > cf * 2) {
+                if (cf > 0 && tail == null && player.isPlaying && player.duration > cf * 2 &&
+                    player.hasNextMediaItem() && player.repeatMode != Player.REPEAT_MODE_ONE
+                ) {
                     val left = player.duration - player.currentPosition
-                    if (left in 1..cf) player.volume = (left.toFloat() / cf).coerceIn(0.05f, 1f)
+                    if (left in 1..cf) startCrossfade(left)
                 }
             }
         }
     }
 
+    // ---- Cast ----------------------------------------------------------------------------------
+
+    private fun setupCast() {
+        val ctx = runCatching { CastContext.getSharedInstance(this) }.getOrNull() ?: return
+        val cp = CastPlayer(ctx)
+        castPlayer = cp
+        cp.addListener(object : Player.Listener {
+            override fun onEvents(p: Player, events: Player.Events) {
+                if (session?.player === cp && events.containsAny(Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_IS_PLAYING_CHANGED, Player.EVENT_PLAY_WHEN_READY_CHANGED)) pushWidgets()
+            }
+        })
+        cp.setSessionAvailabilityListener(object : SessionAvailabilityListener {
+            override fun onCastSessionAvailable() = switchTo(cp)
+            override fun onCastSessionUnavailable() = switchTo(player)
+        })
+        if (cp.isCastSessionAvailable) switchTo(cp)
+    }
+
+    /** Moves the queue, position and play state between the phone and the Cast device. */
+    private fun switchTo(target: Player) {
+        val from = active
+        if (from === target) return
+        val ids = (0 until from.mediaItemCount).map { from.getMediaItemAt(it).mediaId }
+        val index = from.currentMediaItemIndex
+        val pos = from.currentPosition
+        val wasPlaying = from.playWhenReady
+        if (from === player) { dropTail(); player.pause() } else from.stop()
+        scope.launch {
+            if (!app.repository.library.value.loaded) app.repository.refresh()
+            val lib = app.repository.library.first { it.loaded }.byId
+            val songs = ids.mapNotNull { it.toLongOrNull()?.let(lib::get) }
+            val items = if (target === player) songs.map { it.toMediaItem() } else {
+                val server = mediaServer ?: LocalMediaServer(this@PlaybackService).also { it.start(); mediaServer = it }
+                val base = server.baseUrl()
+                if (base == null) { session?.player = player; return@launch }
+                songs.map { song ->
+                    val item = song.toMediaItem()
+                    item.buildUpon()
+                        .setUri("$base/song/${song.id}")
+                        .setMimeType(contentResolver.getType(android.net.Uri.parse(song.uri.toString())) ?: MimeTypes.AUDIO_MPEG)
+                        .setMediaMetadata(item.mediaMetadata.buildUpon().setArtworkUri(android.net.Uri.parse("$base/art/${song.id}")).build())
+                        .build()
+                }
+            }
+            session?.player = target
+            if (items.isNotEmpty()) {
+                target.setMediaItems(items, index.coerceIn(0, items.lastIndex), pos)
+                target.prepare()
+                // Back on the phone: only keep playing when the user asked for it
+                target.playWhenReady = if (target === player) wasPlaying && app.settings.state.value.castResumeOnPhone else wasPlaying
+            }
+            if (target === player) { mediaServer?.stop(); mediaServer = null }
+            pushWidgets()
+        }
+    }
+
+    private var favoriteIds: Set<Long> = emptySet()
+
     private fun pushWidgets() {
-        val md = player.currentMediaItem?.mediaMetadata
+        val item = active.currentMediaItem
+        val md = item?.mediaMetadata
+        val id = item?.mediaId?.toLongOrNull() ?: -1
         Widgets.update(
             this,
             WidgetState(
                 title = md?.title?.toString() ?: "Nothing playing",
                 artist = md?.artist?.toString().orEmpty(),
-                art = md?.artworkUri?.toString(),
-                playing = player.playWhenReady && player.mediaItemCount > 0,
+                // while casting the artwork points at the phone's own server; use the local one
+                art = if (id >= 0) app.repository.library.value.byId[id]?.artUri?.toString() ?: md?.artworkUri?.toString() else null,
+                playing = active.playWhenReady && active.mediaItemCount > 0,
+                songId = id,
+                favorite = id in favoriteIds,
             ),
         )
+    }
+
+    /**
+     * Crossfade: a second player picks up the outgoing track at the same position and fades out
+     * while the main player has already moved to the next track and fades in, so both overlap.
+     */
+    private fun startCrossfade(left: Long) {
+        val item = player.currentMediaItem ?: return
+        val pos = player.currentPosition
+        val t = ExoPlayer.Builder(this, renderers()).setAudioAttributes(musicAttributes, false).build()
+        tail = t
+        t.setMediaItem(item)
+        t.playbackParameters = player.playbackParameters
+        t.prepare(); t.seekTo(pos); t.volume = player.volume; t.play()
+        player.seekToNextMediaItem()
+        scope.launch {
+            val steps = 20
+            val start = t.volume
+            repeat(steps) { i -> delay(left / steps); if (tail === t) t.volume = start * (1f - (i + 1f) / steps) }
+            if (tail === t) dropTail()
+        }
+    }
+
+    private fun dropTail() {
+        tail?.release()
+        tail = null
     }
 
     private fun fadeIn() {
@@ -200,6 +309,8 @@ class PlaybackService : MediaLibraryService() {
             EffectsParams.volumeBoost = s.loudness
             EffectsParams.bump()
         }
+        EffectsParams.bypass = s.engine == "system"
+        systemEffects.apply(player.audioSessionId, s.engine == "system")
     }
 
     private fun flushListen() {
@@ -220,6 +331,11 @@ class PlaybackService : MediaLibraryService() {
 
     override fun onDestroy() {
         flushListen()
+        dropTail()
+        castPlayer?.setSessionAvailabilityListener(null)
+        castPlayer?.release()
+        mediaServer?.stop()
+        systemEffects.release()
         runCatching { unregisterReceiver(noisyReceiver) }
         session?.run { player.release(); release() }
         session = null

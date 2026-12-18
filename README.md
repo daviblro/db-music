@@ -19,8 +19,10 @@ see [docs/REA-SPEC.md](docs/REA-SPEC.md). No code, images or branding from that 
 * Settings: themes (light/dark/system, Material You, AMOLED, palettes), now-playing themes,
   tabs and home rows, blacklist, multi-artist/genre splitting, images, audio (fade, crossfade,
   gapless, ReplayGain), backup and restore (manual and scheduled).
-* 7 home-screen widgets, 4 launcher shortcuts, Android Auto browsing, media buttons and
-  playback resumption, "Open with" for audio files.
+* Two playback engines (in-app DSP or platform audio effects), true two-decoder crossfade,
+  Google Cast to speakers and TVs.
+* 7 home-screen widgets (with favourite button), 4 launcher shortcuts, Android Auto browsing,
+  media buttons and playback resumption, "Open with" for audio files.
 
 ## Build
 

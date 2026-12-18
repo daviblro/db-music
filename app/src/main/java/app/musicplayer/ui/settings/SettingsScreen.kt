@@ -395,13 +395,17 @@ private fun AudioPage() {
             Divider()
             StepSliderRow("Crossfade", "Overlap the end of one track with the start of the next.", listOf(0, 3, 6, 9, 12), listOf("OFF", "3s", "6s", "9s", "12s"), s.crossfadeSec, badge = "BETA", onChange = app.settings::setCrossfade)
             Divider()
-            SwitchRow("Gapless playback", "Remove gaps of silence between the tracks. Might cause playback issues on some devices.", s.gapless, onChange = app.settings::setGapless)
+            SwitchRow(
+                "Gapless playback",
+                if (s.engine == "system") "Switch to the Enhanced engine for fully gapless track changes." else "Remove gaps of silence between the tracks. Might cause playback issues on some devices.",
+                s.gapless, onChange = app.settings::setGapless,
+            )
         }
         group(null) {
             ClickRow("Equalizer", "Tune EQ bands, bass boost, reverb, and virtualizer.") { actions.navigate(Routes.EQUALIZER) }
         }
         group("Engine") {
-            ClickRow("Playback engine", "Select the Enhanced engine for best quality and broadest format support.", "Enhanced") {}
+            ChoiceRow("Playback engine", "Select the Enhanced engine for best quality and broadest format support.", listOf("enhanced" to "Enhanced", "system" to "System"), s.engine, app.settings::setEngine)
             Divider()
             val bands = s.eqBands.split(',').count { it.isNotBlank() }.let { if (it in listOf(10, 16, 32)) it else 10 }
             ChoiceRow("EQ Band Count", "More bands = finer tone control, slightly more CPU.", listOf(10 to "10 bands", 16 to "16 bands", 32 to "32 bands"), bands) { n ->

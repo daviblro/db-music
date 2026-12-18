@@ -94,10 +94,23 @@ and drives the feature list below.
 Measurements were taken from UI-automator dumps of both apps on the same emulator
 (density 3.0) and compared in dp.
 
+### Playback engines, crossfade and Cast
+
+* **Enhanced** engine: the in-app DSP chain (`EffectsProcessor`) with 10/16/32 bands.
+  **System** engine: the same EQ, bass, surround and loudness settings applied through the
+  platform `android.media.audiofx` effects on the player's audio session.
+* Crossfade runs two decoders: a second ExoPlayer keeps playing the outgoing track and fades
+  out while the main player has moved to the next track and fades in.
+* Cast uses Media3 `CastPlayer` with the default receiver. A small HTTP server on the phone
+  (`LocalMediaServer`, random per-session token, Range support) serves the songs and artwork to
+  the Cast device. Queue, position and play state move both ways; "Continue on this phone when
+  casting ends" controls whether playback resumes locally.
+* Widgets have a favourite button that toggles the current song.
+
 ### Known differences
 
-* No Google Cast, no Play Billing: every "Music+" feature is unlocked and the drawer's purchase
-  card is omitted.
-* Crossfade is approximated with volume ramps on a single player (no overlapping decoders).
-* Only one playback engine; the "Playback engine" row is informational.
-* Widget layouts are re-drawn to match the published sizes, not pixel copies of Oto's layouts.
+* No Play Billing: every paid feature is unlocked and the drawer's purchase card is omitted.
+* Visual identity is this app's own: icons, widget artwork, launcher icon and font
+  (Google Sans instead of the proprietary Product Sans) are not copied from Oto.
+* Cast was verified up to device discovery on the emulator (no Cast device was available on
+  that network); streaming to a real speaker or TV has not been tested.

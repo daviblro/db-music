@@ -12,4 +12,5 @@
         </LinearLayout>
         </LinearLayout>
     </LinearLayout>
+    <ImageButton android:id="@+id/w_fav" android:layout_width="0dp" android:layout_height="0dp" android:visibility="gone"/>
 </FrameLayout>

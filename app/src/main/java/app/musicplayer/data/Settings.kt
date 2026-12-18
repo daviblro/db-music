@@ -80,6 +80,9 @@ data class AppSettings(
     val fadeMs: Int = 0,
     val crossfadeSec: Int = 0,
     val gapless: Boolean = false,
+    /** "enhanced" = in-app DSP chain, "system" = platform audio effects */
+    val engine: String = "enhanced",
+    val castResumeOnPhone: Boolean = false,
     val replayGainMode: Int = 0,
     val replayGainPreamp: Float = 0f,
     val autoPlay: Boolean = false,
@@ -134,6 +137,8 @@ class SettingsStore(private val context: Context, scope: CoroutineScope) {
         val fade = intPreferencesKey("fade_ms")
         val crossfade = intPreferencesKey("crossfade")
         val gapless = booleanPreferencesKey("gapless")
+        val engine = stringPreferencesKey("engine")
+        val castResume = booleanPreferencesKey("cast_resume")
         val rgMode = intPreferencesKey("rg_mode")
         val rgPre = floatPreferencesKey("rg_preamp")
         val autoPlay = booleanPreferencesKey("auto_play")
@@ -192,6 +197,8 @@ class SettingsStore(private val context: Context, scope: CoroutineScope) {
             fadeMs = p[K.fade] ?: d.fadeMs,
             crossfadeSec = p[K.crossfade] ?: d.crossfadeSec,
             gapless = p[K.gapless] ?: d.gapless,
+            engine = p[K.engine] ?: d.engine,
+            castResumeOnPhone = p[K.castResume] ?: d.castResumeOnPhone,
             replayGainMode = p[K.rgMode] ?: d.replayGainMode,
             replayGainPreamp = p[K.rgPre] ?: d.replayGainPreamp,
             autoPlay = p[K.autoPlay] ?: d.autoPlay,
@@ -251,6 +258,8 @@ class SettingsStore(private val context: Context, scope: CoroutineScope) {
     fun setFade(v: Int) = set(K.fade, v)
     fun setCrossfade(v: Int) = set(K.crossfade, v)
     fun setGapless(v: Boolean) = set(K.gapless, v)
+    fun setEngine(v: String) = set(K.engine, v)
+    fun setCastResumeOnPhone(v: Boolean) = set(K.castResume, v)
     fun setReplayGainMode(v: Int) = set(K.rgMode, v)
     fun setReplayGainPreamp(v: Float) = set(K.rgPre, v)
     fun setAutoPlay(v: Boolean) = set(K.autoPlay, v)

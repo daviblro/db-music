@@ -21,9 +21,11 @@ import coil3.SingletonImageLoader
 import coil3.request.ImageRequest
 import coil3.request.allowHardware
 import coil3.size.Size
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 
 /** Snapshot of what the widgets show; persisted so a freshly placed widget can draw without the service. */
-data class WidgetState(val title: String, val artist: String, val art: String?, val playing: Boolean)
+data class WidgetState(val title: String, val artist: String, val art: String?, val playing: Boolean, val songId: Long = -1, val favorite: Boolean = false)
 
 /**
  * Home-screen widgets. Each provider only names its layout; [Widgets] renders the shared view ids
@@ -60,13 +62,17 @@ object Widgets {
 
     fun load(ctx: Context): WidgetState {
         val p = ctx.getSharedPreferences("widget", Context.MODE_PRIVATE)
-        return WidgetState(p.getString("title", null) ?: "Nothing playing", p.getString("artist", null) ?: "Tap to open the app", p.getString("art", null), p.getBoolean("playing", false))
+        return WidgetState(
+            p.getString("title", null) ?: "Nothing playing", p.getString("artist", null) ?: "Tap to open the app",
+            p.getString("art", null), p.getBoolean("playing", false), p.getLong("id", -1), p.getBoolean("fav", false),
+        )
     }
 
     /** Called by the playback service whenever the song or play state changes. */
     fun update(ctx: Context, state: WidgetState) {
         ctx.getSharedPreferences("widget", Context.MODE_PRIVATE).edit {
             putString("title", state.title); putString("artist", state.artist); putString("art", state.art); putBoolean("playing", state.playing)
+            putLong("id", state.songId); putBoolean("fav", state.favorite)
         }
         renderAll(ctx, state, artBitmap.takeIf { artKey == state.art })
         if (artKey != state.art) refreshArt(ctx)
@@ -102,6 +108,12 @@ object Widgets {
         views.setOnClickPendingIntent(R.id.w_play, mediaButton(ctx, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE))
         views.setOnClickPendingIntent(R.id.w_next, mediaButton(ctx, KeyEvent.KEYCODE_MEDIA_NEXT))
         views.setOnClickPendingIntent(R.id.w_prev, mediaButton(ctx, KeyEvent.KEYCODE_MEDIA_PREVIOUS))
+        views.setImageViewResource(R.id.w_fav, if (state.favorite) R.drawable.ic_w_fav_on else R.drawable.ic_w_fav_off)
+        views.setContentDescription(R.id.w_fav, if (state.favorite) "Remove from favorites" else "Add to favorites")
+        views.setOnClickPendingIntent(
+            R.id.w_fav,
+            PendingIntent.getBroadcast(ctx, 1, Intent(ctx, WidgetActionReceiver::class.java).setAction(WidgetActionReceiver.TOGGLE_FAVORITE), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT),
+        )
         val open = PendingIntent.getActivity(
             ctx, 0, Intent(ctx, MainActivity::class.java).putExtra(MainActivity.EXTRA_OPEN_PLAYER, true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
@@ -117,4 +129,24 @@ object Widgets {
             .putExtra(Intent.EXTRA_KEY_EVENT, KeyEvent(KeyEvent.ACTION_DOWN, key))
         return PendingIntent.getBroadcast(ctx, key, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     }
+}
+
+/** Heart button on the widgets: toggles the current song in Favorites. */
+class WidgetActionReceiver : android.content.BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action != TOGGLE_FAVORITE) return
+        val state = Widgets.load(context)
+        if (state.songId < 0) return
+        val pending = goAsync()
+        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+            try {
+                val dao = app.musicplayer.App.instance.db.dao()
+                val fav = state.songId in dao.favoriteIds().first()
+                if (fav) dao.removeFavorite(state.songId) else dao.addFavorite(app.musicplayer.data.db.FavoriteEntity(state.songId))
+                Widgets.update(context, state.copy(favorite = !fav))
+            } finally { pending.finish() }
+        }
+    }
+
+    companion object { const val TOGGLE_FAVORITE = "app.musicplayer.widget.TOGGLE_FAVORITE" }
 }

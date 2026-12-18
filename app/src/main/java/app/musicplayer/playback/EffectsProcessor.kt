@@ -20,6 +20,8 @@ object EffectsParams {
     val FREQS_32 = FloatArray(32) { (20.0 * 1000.0.pow(it / 31.0)).toFloat() }
 
     @Volatile var enabled = false
+    /** true when the System engine is selected: platform effects run instead of this chain */
+    @Volatile var bypass = false
     @Volatile var freqs: FloatArray = FREQS_10
     /** gains in dB, one per band, -12..12 */
     @Volatile var gains: FloatArray = FloatArray(10)
@@ -105,7 +107,7 @@ class EffectsProcessor : BaseAudioProcessor() {
         val remaining = inputBuffer.remaining()
         if (remaining == 0) return
         val out = replaceOutputBuffer(remaining)
-        val active = EffectsParams.enabled || EffectsParams.bassBoost > 0 || EffectsParams.surround > 0 || EffectsParams.volumeBoost > 0
+        val active = !EffectsParams.bypass && (EffectsParams.enabled || EffectsParams.bassBoost > 0 || EffectsParams.surround > 0 || EffectsParams.volumeBoost > 0)
         if (!active) {
             out.put(inputBuffer); out.flip(); return
         }
