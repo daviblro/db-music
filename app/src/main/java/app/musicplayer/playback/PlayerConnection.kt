@@ -59,6 +59,7 @@ class PlayerConnection(
     val favorites: StateFlow<Set<Long>> = dao.favoriteIds().map { it.toSet() }
         .stateIn(scope, SharingStarted.Eagerly, emptySet())
 
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     fun connect() {
         if (controller != null) return
         val token = SessionToken(context, ComponentName(context, PlaybackService::class.java))

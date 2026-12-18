@@ -31,6 +31,7 @@ import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import androidx.media3.cast.CastPlayer
+import androidx.media3.session.SessionError
 import androidx.media3.cast.SessionAvailabilityListener
 import androidx.media3.common.MimeTypes
 import app.musicplayer.cast.LocalMediaServer
@@ -369,7 +370,7 @@ class PlaybackService : MediaLibraryService() {
         override fun onGetItem(session: MediaLibrarySession, browser: MediaSession.ControllerInfo, mediaId: String): ListenableFuture<LibraryResult<MediaItem>> {
             val song = mediaId.toLongOrNull()?.let { app.repository.library.value.byId[it] }
             return Futures.immediateFuture(
-                if (song != null) LibraryResult.ofItem(song.toMediaItem(), null) else LibraryResult.ofError(LibraryResult.RESULT_ERROR_BAD_VALUE),
+                if (song != null) LibraryResult.ofItem(song.toMediaItem(), null) else LibraryResult.ofError(SessionError.ERROR_BAD_VALUE),
             )
         }
 

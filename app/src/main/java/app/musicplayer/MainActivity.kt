@@ -97,6 +97,9 @@ class MainActivity : ComponentActivity() {
         intent ?: return
         if (intent.getBooleanExtra(EXTRA_OPEN_PLAYER, false)) openPlayerRequest++
         if (intent.action == Intent.ACTION_VIEW && intent.data != null) externalUri = intent.data
+        if (intent.action == android.provider.MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH) {
+            shortcut = ("PLAY_SEARCH:" + intent.getStringExtra(android.app.SearchManager.QUERY).orEmpty()) to System.nanoTime()
+        }
         intent.action?.takeIf { it.startsWith(SHORTCUT_PREFIX) }?.let { shortcut = it.removePrefix(SHORTCUT_PREFIX) to System.nanoTime() }
     }
 

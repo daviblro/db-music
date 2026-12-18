@@ -504,7 +504,30 @@ private fun BackupPage() {
 @Composable
 fun AboutScreen() {
     val ctx = LocalContext.current
+    val update by app.musicplayer.update.Updater.state.collectAsState()
+    var autoCheck by remember { mutableStateOf(app.musicplayer.update.Updater.autoCheck(ctx)) }
+    var prerelease by remember { mutableStateOf(app.musicplayer.update.Updater.includePrereleases(ctx)) }
+    var showUpdate by remember { mutableStateOf(false) }
+    if (showUpdate) app.musicplayer.update.UpdateDialog(update) { app.musicplayer.update.Updater.dismiss(); showUpdate = false }
     SettingsPageScaffold("About", "App version, licenses and credits") {
+        group("Updates") {
+            ClickRow(
+                "Check for updates",
+                when (update) {
+                    app.musicplayer.update.UpdateState.Checking -> "Checking…"
+                    is app.musicplayer.update.UpdateState.Downloading -> "Downloading…"
+                    else -> "Installed version ${BuildConfig.VERSION_NAME}"
+                },
+            ) { showUpdate = true; app.musicplayer.update.Updater.check(ctx) }
+            Divider()
+            SwitchRow("Check automatically", "Look for a new version when the app starts, at most twice a day.", autoCheck) {
+                autoCheck = it; app.musicplayer.update.Updater.setAutoCheck(ctx, it)
+            }
+            Divider()
+            SwitchRow("Include pre-releases", "Also offer beta versions, which may be less stable.", prerelease) {
+                prerelease = it; app.musicplayer.update.Updater.setIncludePrereleases(ctx, it)
+            }
+        }
         group(null) {
             ClickRow("Version", BuildConfig.VERSION_NAME) {}
             Divider()

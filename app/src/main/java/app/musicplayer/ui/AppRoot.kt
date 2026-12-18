@@ -87,6 +87,9 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import app.musicplayer.update.UpdateDialog
+import app.musicplayer.update.Updater
+import app.musicplayer.update.WhatsNewDialog
 import app.musicplayer.data.Song
 import app.musicplayer.data.Insights
 import app.musicplayer.App
@@ -153,6 +156,15 @@ fun AppRoot(openPlayerRequest: Int, externalUri: Uri?, shortcut: Pair<String, Lo
         val kind = shortcut?.first ?: return@LaunchedEffect
         if (kind == "SEARCH") { actions.navigate(Routes.SEARCH); return@LaunchedEffect }
         val lib = app.repository.library.first { it.loaded }
+        // Voice search ("play … on <app>"): matching songs, or everything shuffled for an empty query
+        if (kind.startsWith("PLAY_SEARCH:")) {
+            val q = kind.removePrefix("PLAY_SEARCH:").trim().lowercase()
+            val hits = if (q.isEmpty()) lib.songs.shuffled() else lib.songs.filter { s ->
+                listOf(s.title, s.artist, s.album).any { it.lowercase().contains(q) }
+            }.sortedByDescending { it.title.lowercase() == q }
+            if (hits.isEmpty()) actions.toast("Nothing matches \"$q\"") else app.player.play(hits, 0)
+            return@LaunchedEffect
+        }
         val songs: List<Song> = when (kind) {
             "SHUFFLE" -> lib.songs.shuffled()
             "MOST_PLAYED" -> Insights.mostPlayed(app.events.value, lib, 100).ifEmpty { lib.songs }
@@ -162,6 +174,15 @@ fun AppRoot(openPlayerRequest: Int, externalUri: Uri?, shortcut: Pair<String, Lo
         if (songs.isEmpty()) actions.toast("No songs found") else { app.player.play(songs, 0); actions.playerExpanded = true }
     }
     LaunchedEffect(actions.drawerRequest) { if (actions.drawerRequest > 0) drawer.open() }
+
+    // Updates: "What's new" once after an update, then the automatic check
+    val ctx0 = androidx.compose.ui.platform.LocalContext.current
+    var whatsNew by remember { mutableStateOf(Updater.takeWhatsNew(ctx0)) }
+    var offerUpdate by remember { mutableStateOf(false) }
+    val updateState by Updater.state.collectAsState()
+    LaunchedEffect(Unit) { Updater.checkOnStart(ctx0) { offerUpdate = true } }
+    whatsNew?.let { (v, notes) -> WhatsNewDialog(v, notes) { whatsNew = null } }
+    if (offerUpdate && whatsNew == null) UpdateDialog(updateState) { Updater.dismiss(); offerUpdate = false }
 
     CompositionLocalProvider(LocalActions provides actions) {
         ModalNavigationDrawer(

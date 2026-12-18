@@ -308,7 +308,8 @@ fun SectionHeader(title: String, onSeeAll: (() -> Unit)? = null, modifier: Modif
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(title, style = MaterialTheme.typography.titleLarge.copy(fontSize = 20.sp, fontWeight = FontWeight.Medium), modifier = Modifier.weight(1f))
-        if (onSeeAll != null && App.instance.settings.state.value.showSeeAll) {
+        val showSeeAll = App.instance.settings.state.collectAsState().value.showSeeAll
+        if (onSeeAll != null && showSeeAll) {
             Icon(Icons.AutoMirrored.Filled.ArrowForward, "See all", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(7.dp))
         }
     }

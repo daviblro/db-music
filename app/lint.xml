@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<lint>
+    <!-- AppCompat's app:tint does not exist in home-screen widgets (RemoteViews); android:tint is the only option there. -->
+    <issue id="UseAppTint" severity="ignore" />
+</lint>

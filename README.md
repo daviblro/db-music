@@ -32,8 +32,10 @@ Requirements: JDK 21 and the Android SDK with platform 37.2 (`platforms;android-
 ./gradlew :app:assembleDebug
 ```
 
-The APK is written to `app/build/outputs/apk/debug/app-debug.apk`. Minimum Android version is 9
-(API 28).
+The APK is written to `app/build/outputs/apk/debug/`. Minimum Android version is 9 (API 28).
+
+Releases are built by GitHub Actions from `vX.Y.Z` tags, with notes taken from [CHANGELOG.md](CHANGELOG.md); the app
+updates itself from them (**Settings › About › Check for updates**). See [docs/development.md](docs/development.md).
 
 ## Licences
 

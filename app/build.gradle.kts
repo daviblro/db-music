@@ -1,8 +1,29 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.ksp)
 }
+
+// Version from gradle.properties (appVersionName = X.Y.Z or X.Y.Z-pre.N). The version code orders
+// them: X.Y.Z-beta.3 < X.Y.Z, and every release is above the one before.
+val appVersionName = providers.gradleProperty("appVersionName").get()
+val appVersionCode = Regex("""^(\d+)\.(\d+)\.(\d+)(?:-[0-9A-Za-z.-]*?(\d+)?)?$""").matchEntire(appVersionName)?.let { m ->
+    val (major, minor, patch) = m.destructured
+    val pre = m.groupValues[4]
+    val base = (major.toInt() * 10_000 + minor.toInt() * 100 + patch.toInt()) * 100
+    base + if (appVersionName.contains('-')) (pre.toIntOrNull() ?: 0).coerceIn(0, 98) else 99
+} ?: error("appVersionName '$appVersionName' is not X.Y.Z or X.Y.Z-pre.N")
+
+// Release signing: environment variables (CI) or keystore.properties (local, not committed).
+// Without them, release builds are signed with the debug key and cannot update a published install.
+val keystoreProps = Properties().apply {
+    val f = rootProject.file("keystore.properties")
+    if (f.exists()) f.inputStream().use { load(it) }
+}
+fun signingValue(env: String, prop: String): String? = System.getenv(env)?.takeIf { it.isNotBlank() } ?: keystoreProps.getProperty(prop)
+val releaseStoreFile = signingValue("ANDROID_KEYSTORE_FILE", "storeFile")
 
 android {
     namespace = "app.musicplayer"
@@ -12,8 +33,21 @@ android {
         applicationId = "app.musicplayer"
         minSdk = 28
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = appVersionCode
+        versionName = appVersionName
+        val repo = providers.gradleProperty("updateRepo").get()
+        buildConfigField("String", "UPDATE_REPO", "\"$repo\"")
+        // GitHub API base; a local test server can stand in for it (-PupdateApi=http://127.0.0.1:8765)
+        buildConfigField("String", "UPDATE_API", "\"${providers.gradleProperty("updateApi").getOrElse("https://api.github.com")}\"")
+    }
+
+    signingConfigs {
+        if (releaseStoreFile != null) create("release") {
+            storeFile = rootProject.file(releaseStoreFile)
+            storePassword = signingValue("ANDROID_KEYSTORE_PASSWORD", "storePassword")
+            keyAlias = signingValue("ANDROID_KEY_ALIAS", "keyAlias")
+            keyPassword = signingValue("ANDROID_KEY_PASSWORD", "keyPassword")
+        }
     }
 
     buildTypes {
@@ -21,7 +55,7 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
         }
     }
     compileOptions {
@@ -30,6 +64,9 @@ android {
     }
     buildFeatures { compose = true; buildConfig = true }
 }
+
+// <appDisplayName>-<version>.apk, the name the release workflow publishes and the updater looks for
+base.archivesName = "${providers.gradleProperty("appDisplayName").get()}-$appVersionName"
 
 ksp { arg("room.generateKotlin", "true") }
 
@@ -50,6 +87,8 @@ dependencies {
     implementation(libs.media3.session)
     implementation(libs.media3.cast)
     implementation(libs.mediarouter)
+    // MediaRouter / Cast pull an old Fragment; activity-result APIs need 1.3+ (lint InvalidFragmentVersionForActivityResult)
+    implementation(libs.fragment)
     implementation(libs.room.runtime)
     implementation(libs.room.ktx)
     ksp(libs.room.compiler)
@@ -59,4 +98,6 @@ dependencies {
     implementation(libs.palette)
     implementation(libs.jaudiotagger)
     implementation(libs.documentfile)
+    implementation(libs.okhttp)
+    testImplementation(libs.junit)
 }

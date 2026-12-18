@@ -240,7 +240,8 @@ private fun SleepTimerSheet(onDismiss: () -> Unit) {
             Spacer(Modifier.height(4.dp))
             Dial(minutes, { minutes = it }, Modifier.align(Alignment.CenterHorizontally).size(228.dp))
             Spacer(Modifier.height(8.dp))
-            val stops = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(System.currentTimeMillis() + minutes * 60_000L))
+            val locale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0]
+            val stops = SimpleDateFormat("HH:mm", locale).format(Date(System.currentTimeMillis() + minutes * 60_000L))
             Row(Modifier.align(Alignment.CenterHorizontally)) {
                 Text("STOPS AT  ", fontFamily = MonoFamily, style = MaterialTheme.typography.labelLarge)
                 Text(stops, fontFamily = MonoFamily, style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold), color = MaterialTheme.colorScheme.primary)
