@@ -15,7 +15,10 @@ import coil3.request.crossfade
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
 
 class App : Application(), SingletonImageLoader.Factory {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -34,6 +37,13 @@ class App : Application(), SingletonImageLoader.Factory {
         instance = this
         app.musicplayer.data.CoverStore.init(this)
         app.musicplayer.data.SongArt.init(packageName)
+        scope.launch {
+            settings.state.map { it.mediaStoreArt }.distinctUntilChanged().collect { v ->
+                val changed = app.musicplayer.data.SongArt.useMediaStore != v
+                app.musicplayer.data.SongArt.useMediaStore = v
+                if (changed) repository.refresh()
+            }
+        }
     }
 
     override fun newImageLoader(context: PlatformContext): ImageLoader =

@@ -10,6 +10,25 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); ver
 
 ## Unreleased
 
+## [0.1.2] - 2026-12-18
+
+### Added
+
+- Restore can read Oto Music backups (.otobak.zip): playlists, favorites, pinned folders, play history and the
+  settings that have a match here.
+- The Library settings have a duration range with a maximum length, and the artist and genre separators are shown
+  as their own rows.
+- Folders can be pinned to the home screen.
+
+### Changed
+
+- The Folders screen matches Oto Music: plain folder icons, a menu on each folder, a play button and a breadcrumb
+  that reaches the top folder even when a home directory is set.
+
+### Fixed
+
+- The "Use MediaStore provided artworks" switch now changes which covers are shown. It is off by default.
+
 ## [0.1.1] - 2026-12-18
 
 ### Fixed

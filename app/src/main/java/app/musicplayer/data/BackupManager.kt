@@ -19,6 +19,7 @@ import java.util.Locale
 
 /**
  * Library backup: playlists, favourites, history, lyrics, blacklist and settings, as JSON.
+ * Restore also reads Oto Music backups (see [OtoBackup]).
  * Songs are referenced by file path so a backup survives a MediaStore rebuild.
  */
 object BackupManager {
@@ -50,7 +51,13 @@ object BackupManager {
         runCatching {
             val app = App.instance
             val dao = app.db.dao()
-            val text = ctx.contentResolver.openInputStream(source)!!.bufferedReader().use { it.readText() }
+            val bytes = ctx.contentResolver.openInputStream(source)!!.use { it.readBytes() }
+            if (OtoBackup.isOtoBackup(bytes)) {
+                val n = OtoBackup.restore(ctx, bytes, parts)
+                if (n == 0) error("Nothing in this backup matches your library")
+                return@runCatching n
+            }
+            val text = bytes.decodeToString()
             val root = runCatching { JSONObject(text) }.getOrNull()?.takeIf { it.has("version") } ?: error("That file isn't a valid backup")
             val byPath = app.repository.library.value.songs.associateBy { it.path }
             var count = 0

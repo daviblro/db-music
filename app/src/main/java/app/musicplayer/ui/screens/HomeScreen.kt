@@ -117,6 +117,9 @@ fun HomeScreen() {
                                 "playlist" -> playlists.firstOrNull { it.id == p.key.toLong() }?.let { pl ->
                                     PlaylistTile(pl.name, pl.songs.firstOrNull()?.artUri, Modifier.width(142.dp)) { actions.navigate(Routes.playlist(pl.id)) }
                                 }
+                                "folder" -> lib.folders.filter { it.path.trimEnd('/') == p.key || it.path.startsWith(p.key + "/") }.flatMap { it.songs }.takeIf { it.isNotEmpty() }?.let { fs ->
+                                    PlaylistTile(p.key.substringAfterLast('/'), fs.first().artUri, Modifier.width(142.dp), "${fs.size} ${if (fs.size == 1) "Song" else "Songs"}") { actions.navigate(Routes.folder(p.key)) }
+                                }
                                 "song" -> lib.byId[p.key.toLong()]?.let { s ->
                                     PlaylistTile(s.title, s.artUri, Modifier.width(142.dp), s.artist) { app.player.play(listOf(s)) }
                                 }

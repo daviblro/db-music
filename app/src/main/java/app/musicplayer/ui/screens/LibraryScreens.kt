@@ -9,8 +9,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.outlined.CreateNewFolder
-import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.AddBox
+import androidx.compose.material.icons.outlined.FolderOff
+import androidx.compose.material.icons.outlined.Redo
+import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.filled.Home
+import app.musicplayer.data.db.PinnedEntity
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -25,6 +29,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -204,8 +209,10 @@ private fun FileExplorer(start: String?) {
         if (paths.isEmpty()) "" else paths.map { it.split('/') }.reduce { a, b -> a.zip(b).takeWhile { (x, y) -> x == y }.map { it.first } }.joinToString("/")
     }
     val home = prefs.getString("home", null)?.takeIf { h -> paths.any { it == h || it.startsWith("$h/") } }
-    val root = start ?: home ?: commonRoot
-    var current by rememberSaveable(root) { mutableStateOf(root) }
+    // Open at the home directory, but keep the whole tree reachable through the breadcrumb.
+    val root = if (start == null || start.startsWith(commonRoot)) commonRoot else start
+    val initial = start ?: home ?: commonRoot
+    var current by rememberSaveable(initial) { mutableStateOf(initial) }
     fun under(dir: String) = lib.folders.filter { it.path.trimEnd('/') == dir || it.path.startsWith("$dir/") }
     val children = remember(lib, current) {
         paths.filter { it.startsWith("$current/") }
@@ -215,27 +222,36 @@ private fun FileExplorer(start: String?) {
     val songs = lib.folders.firstOrNull { it.path.trimEnd('/') == current }?.songs.orEmpty()
     val total = under(current).sumOf { it.songs.size }
     val canGoUp = current != root && current.startsWith(root)
-    androidx.activity.compose.BackHandler(enabled = canGoUp) { current = current.substringBeforeLast('/') }
+    androidx.activity.compose.BackHandler(enabled = canGoUp && current != initial) { current = current.substringBeforeLast('/') }
     var menu by remember { mutableStateOf(false) }
+    var folderMenu by remember { mutableStateOf<String?>(null) }
     val all = under(current).flatMap { it.songs }
+    fun songsIn(dir: String) = under(dir).flatMap { it.songs }
+    fun blacklist(dir: String) { app.scope.launch { app.db.dao().addBlacklist(BlacklistEntity(dir)) } }
+    val subtitle = when {
+        songs.isNotEmpty() -> "${songs.size} ${if (songs.size == 1) "Song" else "Songs"}"
+        children.isNotEmpty() -> "${children.size} ${if (children.size == 1) "folder" else "folders"}"
+        else -> "Empty"
+    }
+    Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize()) {
-        SimpleTopBar("Files", "$total ${if (total == 1) "Song" else "Songs"}", actionsContent = {
-            IconButton(onClick = { prefs.edit().putString("home", current).apply(); actions.toast("Home directory set") }) { Icon(Icons.Outlined.CreateNewFolder, "Set home directory") }
+        SimpleTopBar("Files", subtitle, actionsContent = {
+            IconButton(onClick = { prefs.edit().putString("home", current).apply(); actions.toast("Home directory set") }) { FolderHomeIcon() }
             Box {
                 IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "More options") }
                 DropdownMenu(menu, { menu = false }) {
-                    DropdownMenuItem(text = { Text("Play all") }, onClick = { menu = false; app.player.play(all) })
-                    DropdownMenuItem(text = { Text("Shuffle") }, onClick = { menu = false; app.player.shuffle(all) })
-                    DropdownMenuItem(text = { Text("Add to queue") }, onClick = { menu = false; app.player.addToQueue(all) })
+                    DropdownMenuItem(text = { Text("Play next") }, onClick = { menu = false; app.player.playNext(all); actions.toast("Added ${all.size} songs to the playing queue.") })
+                    DropdownMenuItem(text = { Text("Add to queue") }, onClick = { menu = false; app.player.addToQueue(all); actions.toast("Added ${all.size} songs to the playing queue.") })
+                    DropdownMenuItem(text = { Text("Add to playlist") }, onClick = { menu = false; actions.addToPlaylist = all })
                     DropdownMenuItem(text = { Text("Blacklist") }, onClick = {
                         menu = false
-                        app.scope.launch { app.db.dao().addBlacklist(BlacklistEntity(current)) }
+                        blacklist(current)
                         if (canGoUp) current = current.substringBeforeLast('/')
                     })
                 }
             }
         })
-        // breadcrumb
+        // breadcrumb, aligned with the title
         val crumbs = buildList {
             add(root)
             if (canGoUp) {
@@ -244,13 +260,11 @@ private fun FileExplorer(start: String?) {
             }
         }
         Row(
-            Modifier.fillMaxWidth().height(48.dp).horizontalScroll(rememberScrollState()).padding(start = 28.dp, end = 16.dp),
+            Modifier.fillMaxWidth().height(48.dp).horizontalScroll(rememberScrollState()).padding(start = 72.dp, end = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(Icons.Outlined.Home, null, Modifier.size(20.dp).clickable { current = root }, tint = MaterialTheme.colorScheme.onSurfaceVariant)
             crumbs.forEachIndexed { i, c ->
-                if (i > 0) Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.padding(horizontal = 4.dp).size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                else Spacer(Modifier.width(24.dp))
+                if (i > 0) Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.padding(horizontal = 12.dp).size(22.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text(
                     c.substringAfterLast('/').ifEmpty { "/" }.uppercase(),
                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp),
@@ -259,20 +273,61 @@ private fun FileExplorer(start: String?) {
                 )
             }
         }
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 8.dp, bottom = 96.dp)) {
             items(children, key = { "d:$it" }) { dir ->
                 val n = under(dir).sumOf { it.songs.size }
-                Row(Modifier.fillMaxWidth().height(76.dp).clickable { current = dir }.padding(start = 19.dp, end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Artwork(null, Modifier.size(46.dp), RoundedCornerShape(12.dp), icon = Icons.Default.Folder)
-                    Spacer(Modifier.width(14.dp))
+                Row(Modifier.fillMaxWidth().height(76.dp).clickable { current = dir }.padding(start = 19.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.Folder, null, Modifier.size(46.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f))
+                    Spacer(Modifier.width(16.dp))
                     Column(Modifier.weight(1f)) {
                         Text(dir.substringAfterLast('/'), style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp, letterSpacing = 0.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text("$n ${if (n == 1) "Song" else "Songs"}", style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp), color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
+                    IconButton(onClick = { folderMenu = dir }) { Icon(Icons.Default.MoreVert, "More options", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
                 }
             }
             itemsIndexed(songs, key = { _, it -> it.id }) { i, s -> SongRow(s, onClick = { app.player.play(songs, i) }) }
+            if (children.isEmpty() && songs.isEmpty()) item { EmptyState(Icons.Default.Folder, "No content here") }
         }
+    }
+        if (all.isNotEmpty()) FloatingActionButton(
+            onClick = { app.player.play(all) },
+            containerColor = MaterialTheme.colorScheme.primaryContainer, shape = CircleShape,
+            modifier = Modifier.align(Alignment.BottomEnd).padding(20.dp).size(64.dp),
+        ) { Icon(Icons.Default.PlayArrow, "Play", Modifier.size(30.dp)) }
+    }
+    folderMenu?.let { dir ->
+        val list = songsIn(dir)
+        MenuSheet(
+            onDismiss = { folderMenu = null },
+            header = {
+                Row(Modifier.padding(horizontal = 23.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.Folder, null, Modifier.size(48.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f))
+                    Spacer(Modifier.width(18.dp))
+                    Text(dir.substringAfterLast('/'), style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                Spacer(Modifier.height(17.dp))
+            },
+            groups = listOf(
+                listOf(
+                    MenuItem(Icons.Default.PlayArrow, "Play") { app.player.play(list) },
+                    MenuItem(Icons.Outlined.Redo, "Play next") { app.player.playNext(list); actions.toast("Added ${list.size} songs to the playing queue.") },
+                    MenuItem(Icons.Outlined.AddBox, "Add to queue") { app.player.addToQueue(list); actions.toast("Added ${list.size} songs to the playing queue.") },
+                    MenuItem(Icons.AutoMirrored.Filled.PlaylistAdd, "Add to playlist") { actions.addToPlaylist = list },
+                    MenuItem(Icons.Default.PushPin, "Pin to home") { app.scope.launch { app.db.dao().pin(PinnedEntity("folder", dir)) }; actions.toast("Pinned to home") },
+                ),
+                listOf(MenuItem(Icons.Outlined.FolderOff, "Blacklist") { blacklist(dir) }),
+            ),
+        )
+    }
+}
+
+/** "Set home directory": a folder with a house on it. */
+@Composable
+private fun FolderHomeIcon() {
+    Box(contentAlignment = Alignment.Center) {
+        Icon(Icons.Default.Folder, "Set home directory", Modifier.size(30.dp))
+        Icon(Icons.Default.Home, null, Modifier.padding(top = 4.dp).size(14.dp), tint = MaterialTheme.colorScheme.surface)
     }
 }
 

@@ -22,7 +22,7 @@ see [docs/REA-SPEC.md](docs/REA-SPEC.md). No code, images or branding from that 
 * Playlists: create, rename, reorder, import/export `.m3u`, smart lists.
 * Settings: themes (light/dark/system, Material You, AMOLED, palettes), now-playing themes,
   tabs and home rows, blacklist, multi-artist/genre splitting, images, audio (fade, crossfade,
-  gapless, ReplayGain), backup and restore (manual and scheduled).
+  gapless, ReplayGain), backup and restore (manual and scheduled; restore also reads Oto Music backups).
 * Two playback engines (in-app DSP or platform audio effects), true two-decoder crossfade,
   Google Cast to speakers and TVs.
 * 7 home-screen widgets (with favourite button), 4 launcher shortcuts, Android Auto browsing,

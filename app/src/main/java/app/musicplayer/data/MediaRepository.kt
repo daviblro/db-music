@@ -49,13 +49,13 @@ class MediaRepository(
 
     private data class LibOpts(
         val multiArtists: Boolean, val artistSep: String, val multiGenres: Boolean, val genreSep: String,
-        val minDur: Int, val singles: Boolean,
+        val minDur: Int, val maxDur: Int, val singles: Boolean,
     )
 
     val library: StateFlow<Library> = combine(
         raw, loaded, dao.blacklist(),
         settings.state.map {
-            LibOpts(it.multipleArtists, it.artistSeparators, it.multipleGenres, it.genreSeparators, it.minDurationSec, it.includeSingles)
+            LibOpts(it.multipleArtists, it.artistSeparators, it.multipleGenres, it.genreSeparators, it.minDurationSec, it.maxDurationSec, it.includeSingles)
         }.distinctUntilChanged(),
     ) { songs, isLoaded, blacklist, o ->
         build(songs, blacklist, o, isLoaded)
@@ -169,7 +169,7 @@ class MediaRepository(
 
     private fun build(all: List<Song>, blacklist: List<String>, o: LibOpts, isLoaded: Boolean): Library {
         val songs = all.filter { s ->
-            s.duration >= o.minDur * 1000L && blacklist.none { b -> s.path.startsWith(b) }
+            s.duration >= o.minDur * 1000L && (o.maxDur <= 0 || s.duration <= o.maxDur * 1000L) && blacklist.none { b -> s.path.startsWith(b) }
         }
         val albums = songs.groupBy { it.albumId }.map { (id, list) ->
             val sorted = list.sortedWith(compareBy<Song> { it.discNumber }.thenBy { it.trackNumber }.thenBy { it.title })

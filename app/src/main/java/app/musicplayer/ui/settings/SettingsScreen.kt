@@ -86,7 +86,7 @@ private val SECTIONS = listOf(
         Entry(Icons.Outlined.Dashboard, "Customization", "Home tabs, details page", "customization", "tabs home rows see all"),
     ),
     "Content" to listOf(
-        Entry(Icons.Outlined.LibraryMusic, "Library", "Multiple artists and genres, Filters, navigation", "library", "blacklist separators artists genres singles minimum duration album artist"),
+        Entry(Icons.Outlined.LibraryMusic, "Library", "Multiple artists and genres, Filters, navigation", "library", "blacklist separators symbols split artists genres singles duration range filter album artist"),
         Entry(Icons.AutoMirrored.Filled.QueueMusic, "Playlists", "Recently added and recently played playlist duration, import and export", "playlists", "playlist export last added recently played"),
         Entry(Icons.Outlined.Image, "Images", "Enable image caching, metadata download etc", "images", "cache images mediastore artwork metadata lockscreen blur"),
     ),
@@ -239,6 +239,8 @@ private fun <T> ReorderPage(title: String, desc: String, all: List<Pair<T, Strin
     }
 }
 
+private fun sepList(seps: String) = seps.toList().joinToString(" ")
+
 @Composable
 private fun LibraryPage() {
     val app = App.instance
@@ -247,28 +249,31 @@ private fun LibraryPage() {
     val blacklist by app.db.dao().blacklist().collectAsState(initial = emptyList())
     var editSep by remember { mutableStateOf<Boolean?>(null) } // true = artists, false = genres
     var extraFolders by remember { mutableStateOf(false) }
-    SettingsPageScaffold("Library", "What counts as music, and how tags are read.") {
-        group("Folders") {
-            ClickRow("Blacklist", "Songs from the blacklisted folders will be hidden from your library", if (blacklist.isEmpty()) null else "${blacklist.size}") { actions.navigate(Routes.settings("blacklist")) }
+    SettingsPageScaffold("Library", "What surfaces in your library, and how artists and genres are grouped.") {
+        group("Multiple artists") {
+            SwitchRow("Multiple artists support", "Split artist and album-artist tags with (${sepList(s.artistSeparators)}) separators.", s.multipleArtists, onChange = app.settings::setMultipleArtists)
             Divider()
-            ClickRow("Extra formats folders", "Folders with APE, WavPack and DSD files. Android doesn't list these as music, so pick where they are.",
-                if (s.extraFolders.isEmpty()) null else "${s.extraFolders.size}") { extraFolders = true }
-        }
-        group("Tags") {
-            SwitchRow("Multiple artists", "Split artist and album-artist tags with (, & ;) separators.", s.multipleArtists, onChange = app.settings::setMultipleArtists)
-            if (s.multipleArtists) ClickRow("Artist separators", "Add separators based on which artists will be split", s.artistSeparators.toList().joinToString(" ")) { editSep = true }
-            Divider()
-            SwitchRow("Multiple genres", "Split genre tags with (, & ;) separators.", s.multipleGenres, onChange = app.settings::setMultipleGenres)
-            if (s.multipleGenres) ClickRow("Genre separators", "Add separators based on which genres will be split", s.genreSeparators.toList().joinToString(" ")) { editSep = false }
-            Divider()
-            SwitchRow("Album artists", "Show album artists instead of track artists in the Artists tab", s.showAlbumArtist, onChange = app.settings::setShowAlbumArtist)
+            ClickRow("Symbols to split artists", "Add separators based on which artists will be split", s.artistSeparators.toList().joinToString(" ")) { editSep = true }
             Divider()
             SwitchRow("Always navigate to first artist", "When go to artist option is clicked, always navigate to the first artist", s.alwaysFirstArtist, onChange = app.settings::setAlwaysFirstArtist)
         }
-        group("Filters") {
+        group("Multiple genres") {
+            SwitchRow("Multiple genres support", "Split genre tags with (${sepList(s.genreSeparators)}) separators.", s.multipleGenres, onChange = app.settings::setMultipleGenres)
+            Divider()
+            ClickRow("Symbols to split genres", "Add separators based on which genres will be split", s.genreSeparators.toList().joinToString(" ")) { editSep = false }
+        }
+        group("Filter") {
+            ClickRow("Blacklist", "Songs from the blacklisted folders will be hidden from your library", if (blacklist.isEmpty()) null else "${blacklist.size}") { actions.navigate(Routes.settings("blacklist")) }
+            Divider()
+            DurationRangeRow(s.minDurationSec, s.maxDurationSec) { min, max -> app.settings.setDurationRange(min, max) }
+        }
+        group("More") {
+            SwitchRow("Album artists", "Show album artists instead of track artists in the Artists tab", s.showAlbumArtist, onChange = app.settings::setShowAlbumArtist)
+            Divider()
             SwitchRow("Include Singles", "Show albums with a single song in the Albums tab", s.includeSingles, onChange = app.settings::setIncludeSingles)
             Divider()
-            ChoiceRow("Minimum duration", "Hide songs shorter than this", listOf(0 to "Off", 10 to "10s", 30 to "30s", 60 to "1m", 120 to "2m"), s.minDurationSec, app.settings::setMinDuration)
+            ClickRow("Extra formats folders", "Folders with APE, WavPack and DSD files. Android doesn't list these as music, so pick where they are.",
+                if (s.extraFolders.isEmpty()) null else "${s.extraFolders.size}") { extraFolders = true }
         }
     }
     if (extraFolders) ExtraFoldersDialog { extraFolders = false }
@@ -468,7 +473,7 @@ private fun BackupPage() {
         group("Manual") {
             ClickRow("Create backup", "Save a backup file to a location you choose") { create.launch("music-backup.json") }
             Divider()
-            ClickRow("Restore from backup", "Merge data from a backup file into the app") { open.launch(arrayOf("application/json", "*/*")) }
+            ClickRow("Restore from backup", "Merge data from a backup file into the app") { open.launch(arrayOf("application/json", "application/zip", "*/*")) }
         }
         group("Automatic") {
             SwitchRow("Automatic backups", "Periodically save a backup to a folder", s.autoBackup) {

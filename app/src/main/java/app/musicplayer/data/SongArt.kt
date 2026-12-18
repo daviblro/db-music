@@ -26,6 +26,9 @@ object SongArt {
     const val AUTHORITY_SUFFIX = ".songart"
     private var authority = "app.musicplayer$AUTHORITY_SUFFIX"
 
+    /** Settings › Images › "Use MediaStore provided artworks": faster, but untagged songs in a folder share one picture. */
+    @Volatile var useMediaStore = false
+
     fun init(packageName: String) { authority = packageName + AUTHORITY_SUFFIX }
 
     fun uri(s: Song): Uri = Uri.Builder().scheme("content").authority(authority)
