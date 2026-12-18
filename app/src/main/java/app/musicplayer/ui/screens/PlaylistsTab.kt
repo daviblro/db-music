@@ -149,7 +149,27 @@ fun PlaylistsScreen() {
             }
         }
     }
-    menuFor?.let { pl -> PlaylistMenu(pl) { menuFor = null } }
+    // The menu sheet closes before its action runs, so the dialogs and pickers it opens live here.
+    var deleteFor by remember { mutableStateOf<Playlist?>(null) }
+    var artFor by remember { mutableStateOf<Playlist?>(null) }
+    var saveFor by remember { mutableStateOf<Playlist?>(null) }
+    val pickArt = rememberArtworkPicker { bytes -> artFor?.let { CoverStore.setCustom("playlist:${it.id}", bytes); actions.toast("Artwork saved") } }
+    val exporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("audio/x-mpegurl")) { uri ->
+        val pl = saveFor
+        if (uri != null && pl != null) app.scope.launch { app.playlists.exportM3u(pl, uri); actions.toast("Saved at location ${uri.lastPathSegment}") }
+    }
+    menuFor?.let { pl ->
+        PlaylistMenu(pl, onDismiss = { menuFor = null }, onDelete = { deleteFor = pl }, onArtwork = { artFor = pl; pickArt() },
+            onSave = { saveFor = pl; savePlaylist(pl, exporter::launch, actions::toast) })
+    }
+    deleteFor?.let { pl ->
+        AlertDialog(
+            onDismissRequest = { deleteFor = null },
+            title = { Text("Delete playlist") }, text = { Text("Are you sure you want to delete ${pl.name}?") },
+            confirmButton = { TextButton(onClick = { deleteFor = null; app.scope.launch { app.playlists.delete(pl.id) }; actions.toast("Deleted playlists successfully") }) { Text("Delete") } },
+            dismissButton = { TextButton(onClick = { deleteFor = null }) { Text("Cancel") } },
+        )
+    }
     if (external) ExternalPlaylistsDialog { external = false }
 }
 
@@ -196,14 +216,9 @@ private fun PlaylistListRow(pl: Playlist, onMenu: () -> Unit) {
 
 /** The playlist's sheet: Play next, Play, Add to queue, Add to playlist, Pin to home, Choose artwork, Rename, Save as file, Delete playlist. */
 @Composable
-private fun PlaylistMenu(pl: Playlist, onDismiss: () -> Unit) {
+private fun PlaylistMenu(pl: Playlist, onDismiss: () -> Unit, onDelete: () -> Unit, onArtwork: () -> Unit, onSave: () -> Unit) {
     val app = App.instance
     val actions = LocalActions.current
-    var confirmDelete by remember { mutableStateOf(false) }
-    val pickArt = rememberArtworkPicker { bytes -> CoverStore.setCustom("playlist:${pl.id}", bytes); actions.toast("Artwork saved") }
-    val exporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("audio/x-mpegurl")) { uri ->
-        if (uri != null) app.scope.launch { app.playlists.exportM3u(pl, uri); actions.toast("Saved at location ${uri.lastPathSegment}") }
-    }
     val n = pl.songs.size
     MenuSheet(
         onDismiss = onDismiss,
@@ -217,19 +232,13 @@ private fun PlaylistMenu(pl: Playlist, onDismiss: () -> Unit) {
                 MenuItem(Icons.Default.PushPin, "Pin to home") { app.scope.launch { app.db.dao().pin(PinnedEntity("playlist", "${pl.id}")) }; actions.toast("Pinned to home") },
             ),
             listOfNotNull(
-                MenuItem(Icons.Outlined.Image, "Choose artwork") { pickArt() },
+                MenuItem(Icons.Outlined.Image, "Choose artwork") { onArtwork() },
                 if (CoverStore.customUri("playlist:${pl.id}") != null) MenuItem(Icons.Outlined.Image, "Remove artwork") { CoverStore.removeCustom("playlist:${pl.id}") } else null,
                 MenuItem(Icons.Outlined.DriveFileRenameOutline, "Rename") { actions.playlistMenu = pl },
-                MenuItem(Icons.Outlined.Save, "Save as file") { savePlaylist(pl, exporter::launch, actions::toast) },
+                MenuItem(Icons.Outlined.Save, "Save as file") { onSave() },
             ),
-            listOf(MenuItem(Icons.Default.Delete, "Delete playlist") { confirmDelete = true }),
+            listOf(MenuItem(Icons.Default.Delete, "Delete playlist") { onDelete() }),
         ),
-    )
-    if (confirmDelete) AlertDialog(
-        onDismissRequest = { confirmDelete = false },
-        title = { Text("Delete playlist") }, text = { Text("Are you sure you want to delete ${pl.name}?") },
-        confirmButton = { TextButton(onClick = { confirmDelete = false; app.scope.launch { app.playlists.delete(pl.id) }; actions.toast("Deleted playlists successfully") }) { Text("Delete") } },
-        dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } },
     )
 }
 

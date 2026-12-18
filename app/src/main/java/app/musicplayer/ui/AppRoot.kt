@@ -6,6 +6,7 @@ import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.BackHandler
 import app.musicplayer.ui.screens.shareSongs
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material.icons.filled.MoreVert
@@ -190,7 +191,14 @@ fun AppRoot(openPlayerRequest: Int, externalUri: Uri?, shortcut: Pair<String, Lo
     var whatsNew by remember { mutableStateOf(Updater.takeWhatsNew(ctx0)) }
     var offerUpdate by remember { mutableStateOf(false) }
     val updateState by Updater.state.collectAsState()
-    LaunchedEffect(Unit) { Updater.checkOnStart(ctx0) { offerUpdate = true } }
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(lifecycle) {
+        val obs = androidx.lifecycle.LifecycleEventObserver { _, e ->
+            if (e == androidx.lifecycle.Lifecycle.Event.ON_START) Updater.checkOnStart(ctx0) { offerUpdate = true }
+        }
+        lifecycle.addObserver(obs)
+        onDispose { lifecycle.removeObserver(obs) }
+    }
     whatsNew?.let { (v, notes) -> WhatsNewDialog(v, notes) { whatsNew = null } }
     if (offerUpdate && whatsNew == null) UpdateDialog(updateState) { Updater.dismiss(); offerUpdate = false }
 
@@ -232,7 +240,13 @@ fun AppRoot(openPlayerRequest: Int, externalUri: Uri?, shortcut: Pair<String, Lo
                         }
                     },
                 ) { pad ->
-                    NavHost(nav, startDestination = tabs.firstOrNull()?.route ?: Routes.HOME, modifier = Modifier.padding(pad)) {
+                    NavHost(nav, startDestination = tabs.firstOrNull()?.route ?: Routes.HOME, modifier = Modifier.padding(pad),
+                        // Fade through: the old page fades out quickly, then the new one fades in while growing slightly
+                        enterTransition = { androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(210, delayMillis = 90)) + androidx.compose.animation.scaleIn(androidx.compose.animation.core.tween(210, delayMillis = 90), initialScale = 0.92f) },
+                        exitTransition = { androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(90)) },
+                        popEnterTransition = { androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(210, delayMillis = 90)) + androidx.compose.animation.scaleIn(androidx.compose.animation.core.tween(210, delayMillis = 90), initialScale = 0.92f) },
+                        popExitTransition = { androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(90)) },
+                    ) {
                         composable(Routes.HOME) { HomeScreen() }
                         composable(Routes.ALBUMS) { AlbumsScreen() }
                         composable(Routes.SONGS) { SongsScreen() }

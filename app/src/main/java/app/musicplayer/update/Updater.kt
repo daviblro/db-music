@@ -54,7 +54,7 @@ sealed interface UpdateState {
  */
 object Updater {
     private const val PREFS = "updates"
-    private const val AUTO_INTERVAL_MS = 12 * 60 * 60 * 1000L
+    private const val AUTO_INTERVAL_MS = 60 * 60 * 1000L
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val http = OkHttpClient.Builder().connectTimeout(20, TimeUnit.SECONDS).readTimeout(60, TimeUnit.SECONDS).build()
@@ -71,7 +71,7 @@ object Updater {
     fun setIncludePrereleases(ctx: Context, on: Boolean) = prefs(ctx).edit { putBoolean("beta", on) }
     fun skip(ctx: Context, version: String) { prefs(ctx).edit { putString("skipped", version) }; _state.value = UpdateState.Idle }
 
-    /** On app start: checks at most every 12 h; returns the release to offer, unless the user skipped it. */
+    /** Each time the app comes to the foreground: checks at most once an hour; offers the release unless the user skipped it. */
     fun checkOnStart(ctx: Context, onFound: (Release) -> Unit) {
         val p = prefs(ctx)
         if (!autoCheck(ctx) || System.currentTimeMillis() - p.getLong("last_check", 0) < AUTO_INTERVAL_MS) return
@@ -84,7 +84,7 @@ object Updater {
         if (!quiet) _state.value = UpdateState.Checking
         job = scope.launch {
             val result = runCatching { withContext(Dispatchers.IO) { latest(includePrereleases(app)) } }
-            prefs(app).edit { putLong("last_check", System.currentTimeMillis()) }
+            if (result.isSuccess) prefs(app).edit { putLong("last_check", System.currentTimeMillis()) }
             result.fold(
                 onSuccess = { r ->
                     if (r == null) { if (!quiet) _state.value = UpdateState.UpToDate else _state.value = UpdateState.Idle }
