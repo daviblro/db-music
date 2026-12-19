@@ -1,5 +1,6 @@
 package app.musicplayer.ui.player
 
+import app.musicplayer.data.TagWriter
 import app.musicplayer.ui.theme.MonoFamily
 import app.musicplayer.playback.decoder.NativeDecoder
 
@@ -331,9 +332,14 @@ private fun rememberArtColor(song: Song?): Color? {
 private fun LyricsView(song: Song, position: Long, onEdit: () -> Unit) {
     val app = App.instance
     val stored by app.db.dao().lyrics(song.id).collectAsState(initial = null)
-    val sidecar by produceState<String?>(null, song.id) { value = withContext(Dispatchers.IO) { Lyrics.sidecar(song) } }
-    val text = stored?.text ?: sidecar
+    val ctx = LocalContext.current
+    // first = loaded; second = lyrics from the file's tags or a sidecar .lrc
+    val fileLyrics by produceState<Pair<Boolean, String?>>(false to null, song.id) {
+        value = true to (TagWriter.readLyrics(ctx, song) ?: withContext(Dispatchers.IO) { Lyrics.sidecar(song) })
+    }
+    val text = stored?.text?.takeIf { it.isNotBlank() } ?: fileLyrics.second
     if (text.isNullOrBlank()) {
+        if (!fileLyrics.first) return
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Text("No embedded lyrics found", style = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp))
             Spacer(Modifier.height(7.dp))

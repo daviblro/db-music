@@ -51,6 +51,17 @@ object TagWriter {
         }
     }
 
+    /** The lyrics stored in the file's own tags (ID3 USLT, Vorbis LYRICS, MP4 ©lyr), or null. Reads the file in place when it can. */
+    suspend fun readLyrics(ctx: Context, song: Song): String? = withContext(Dispatchers.IO) {
+        fun from(f: File) = AudioFileIO.read(f).tag?.getFirst(FieldKey.LYRICS)?.trim('\u0000', ' ', '\n', '\r')?.takeIf { it.isNotBlank() }
+        val direct = File(song.path)
+        if (direct.canRead()) runCatching { return@withContext from(direct) }
+        runCatching {
+            val tmp = copyToCache(ctx, song)
+            try { from(tmp) } finally { tmp.delete() }
+        }.getOrNull()
+    }
+
     /** The embedded front cover, if any. */
     suspend fun readCover(ctx: Context, song: Song): ByteArray? = withContext(Dispatchers.IO) {
         runCatching {

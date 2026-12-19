@@ -216,7 +216,7 @@ fun LyricsEditorScreen(id: Long) {
     var askEmbed by remember { mutableStateOf(false) }
     var search by remember { mutableStateOf(false) }
     LaunchedEffect(stored) {
-        if (text == null) text = stored?.text ?: Lyrics.sidecar(song) ?: TagWriter.read(ctx, song)["Lyrics"].orEmpty()
+        if (text == null) text = stored?.text ?: TagWriter.readLyrics(ctx, song) ?: Lyrics.sidecar(song) ?: ""
         if (!text.isNullOrEmpty()) editing = true
     }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->

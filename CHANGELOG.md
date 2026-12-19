@@ -10,6 +10,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); ver
 
 ## Unreleased
 
+### Fixed
+
+- **Now playing › Lyrics** shows lyrics embedded in the song file (plain or synced), instead of saying none were
+  found. **Edit lyrics** also starts from them.
+
 ## [0.1.6] - 2026-12-18
 
 ### Added

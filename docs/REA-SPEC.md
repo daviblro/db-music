@@ -58,7 +58,8 @@ and drives the feature list below.
   - Queue sheet "Up next": numbered art badges, ⋮, drag handle, current row highlighted.
   - Sleep timer sheet: "PLAYBACK / Sleep timer", circular dial (minutes), "STOPS AT hh:mm",
     preset chips 5m 10m 15m 30m 45m 1h 1h 30m, "Finish current song" switch, Cancel / Start.
-  - Lyrics mode replaces art ("No embedded lyrics found · Tap to edit").
+  - Lyrics mode replaces art. It shows saved lyrics, else the file's embedded lyrics tag, else a sidecar .lrc;
+    with none, "No embedded lyrics found · Tap to edit".
 * **Search**: back arrow + text field, filter chips All/Songs/Albums/Artists/…, sections
   "RECENTLY PLAYED", results grouped "4 SONGS", "1 ALBUM" with matched text highlighted.
 * **Album detail**: blurred art backdrop, centered art, title, "2018 · 4 Songs · 2m",
