@@ -248,6 +248,9 @@ fun AppRoot(openPlayerRequest: Int, externalUri: Uri?, shortcut: Pair<String, Lo
                         exitTransition = { androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(90)) },
                         popEnterTransition = { androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(210, delayMillis = 90)) + androidx.compose.animation.scaleIn(androidx.compose.animation.core.tween(210, delayMillis = 90), initialScale = 0.92f) },
                         popExitTransition = { androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(90)) },
+                        // The back gesture scrubs the same fade through as the back button, instead of the library's default shrink
+                        predictivePopEnterTransition = { _ -> androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(210, delayMillis = 90)) + androidx.compose.animation.scaleIn(androidx.compose.animation.core.tween(210, delayMillis = 90), initialScale = 0.92f) },
+                        predictivePopExitTransition = { _ -> androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(90)) },
                     ) {
                         composable(Routes.HOME) { HomeScreen() }
                         composable(Routes.ALBUMS) { AlbumsScreen() }

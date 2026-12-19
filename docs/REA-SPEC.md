@@ -26,7 +26,8 @@ and drives the feature list below.
   bottom NavigationBar with 5 tabs: Home, Albums, Songs, Playlists, Artists (label only on
   selected tab, pill indicator). Mini player docked above the nav bar (art, title, artist,
   play/pause, thin progress line at bottom edge; swipe up opens the player, swipe down past half its
-  height stops playback and clears the queue — a clone addition). Navigation drawer.
+  height stops playback and clears the queue — a clone addition). Navigation drawer. Pages change with a fade through (Fragment 1.8 + Material transitions); the predictive
+  back gesture scrubs that same fade through rather than the system default shrink.
 * **Drawer**: hero header (current song art blurred background, art + title + artist), rows
   Library (count), Folders (count), Playing queue (count), Equalizer, Listening stats,
   Scan media, Settings; footer "Buy … Music+" card (omitted here — everything unlocked).
@@ -60,6 +61,9 @@ and drives the feature list below.
     preset chips 5m 10m 15m 30m 45m 1h 1h 30m, "Finish current song" switch, Cancel / Start.
   - Lyrics mode replaces art. It shows saved lyrics, else the file's embedded lyrics tag, else a sidecar .lrc;
     with none, "No embedded lyrics found · Tap to edit".
+    Synced view: Roboto bold 32sp / 37sp line height, centered; current line held at the vertical centre; other lines
+    at 28% opacity; on each line change a ~1.6 s eased glide while the new line brightens and the old one dims;
+    48dp top / 64dp bottom edge fades. Runs even with system animations off.
 * **Search**: back arrow + text field, filter chips All/Songs/Albums/Artists/…, sections
   "RECENTLY PLAYED", results grouped "4 SONGS", "1 ALBUM" with matched text highlighted.
 * **Album detail**: blurred art backdrop, centered art, title, "2018 · 4 Songs · 2m",

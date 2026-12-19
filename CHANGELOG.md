@@ -10,6 +10,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); ver
 
 ## Unreleased
 
+## [0.1.8] - 2026-12-19
+
+### Changed
+
+- **Now playing › Lyrics:** synced lyrics are larger, bold and centered, with the current line kept in the middle.
+  Each new line glides into place and slowly brightens while the others dim, and the edges fade out.
+- **Back gesture:** with gesture navigation, swiping back plays the same fade between pages as the back button,
+  following your finger, instead of shrinking the page.
+
 ## [0.1.7] - 2026-12-19
 
 ### Fixed
@@ -139,6 +148,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); ver
 - **Settings › About › Check for updates** installs new versions from inside the app, and a *What's new* dialog
   after an update shows what changed.
 
+[0.1.8]: https://github.com/daviblro/music-player/releases/tag/v0.1.8
 [0.1.7]: https://github.com/daviblro/music-player/releases/tag/v0.1.7
 [0.1.6]: https://github.com/daviblro/music-player/releases/tag/v0.1.6
 [0.1.5]: https://github.com/daviblro/music-player/releases/tag/v0.1.5
