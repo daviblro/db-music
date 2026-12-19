@@ -10,6 +10,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); ver
 
 ## Unreleased
 
+## [0.1.7] - 2026-12-19
+
 ### Fixed
 
 - **Now playing › Lyrics** shows lyrics embedded in the song file (plain or synced), instead of saying none were
@@ -137,6 +139,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); ver
 - **Settings › About › Check for updates** installs new versions from inside the app, and a *What's new* dialog
   after an update shows what changed.
 
+[0.1.7]: https://github.com/daviblro/music-player/releases/tag/v0.1.7
 [0.1.6]: https://github.com/daviblro/music-player/releases/tag/v0.1.6
 [0.1.5]: https://github.com/daviblro/music-player/releases/tag/v0.1.5
 [0.1.4]: https://github.com/daviblro/music-player/releases/tag/v0.1.4
