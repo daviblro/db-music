@@ -126,8 +126,9 @@ class PlayerConnection(
                 val ids = prefs.getString("ids", "").orEmpty().split(',').mapNotNull { it.toLongOrNull() }.mapNotNull(lib::get)
                 if (ids.isNotEmpty()) {
                     val idx = prefs.getInt("index", 0).coerceIn(0, ids.lastIndex)
-                    c.setMediaItems(ids.map { it.toMediaItem() }, idx, prefs.getLong("pos", 0))
+                    // The saved queue is already in shuffled order: turn shuffle on before it is loaded so it isn't reshuffled
                     c.shuffleModeEnabled = prefs.getBoolean("shuffle", false)
+                    c.setMediaItems(ids.map { it.toMediaItem() }, idx, prefs.getLong("pos", 0))
                     c.repeatMode = prefs.getInt("repeat", Player.REPEAT_MODE_OFF)
                     c.prepare()
                 }
@@ -143,9 +144,11 @@ class PlayerConnection(
         if (songs.isEmpty()) return
         withController { c ->
             val keep = settings.state.value.keepShuffle && c.shuffleModeEnabled
-            c.shuffleModeEnabled = shuffle || keep
             val start = if (shuffle) songs.indices.random() else startIndex.coerceIn(0, songs.lastIndex)
+            // The service shuffles the queue when shuffle turns on, so set the new list first, in its own order
+            c.shuffleModeEnabled = false
             c.setMediaItems(songs.map { it.toMediaItem() }, start, 0)
+            c.shuffleModeEnabled = shuffle || keep
             c.prepare()
             fadePlay(c)
         }

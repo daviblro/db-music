@@ -17,6 +17,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.ShuffleOrder
 import app.musicplayer.playback.decoder.NativeAudioExtractor
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.audio.AudioSink
@@ -126,9 +127,27 @@ class PlaybackService : MediaLibraryService() {
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_LOCAL)
             .build()
+        // Shuffle reorders the queue itself (see shuffleAround), so the player's own order stays the list order
+        player.setShuffleOrder(ShuffleOrder.UnshuffledShuffleOrder(0))
 
         player.addListener(object : Player.Listener {
+            override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
+                // Reorder after this callback: changing the queue inside it breaks the session's state.
+                // An empty queue at this point is one about to be restored, already in shuffled order.
+                val hadQueue = player.mediaItemCount > 0
+                mainHandler.post {
+                    if (player.shuffleModeEnabled != shuffleModeEnabled) return@post
+                    if (!shuffleModeEnabled) unshuffle()
+                    else if (!hadQueue) unshuffledIds = null
+                    else { unshuffledIds = queueItems().map { it.mediaId }; shuffleAround() }
+                }
+            }
+
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                // Shuffle never runs out: when the last song starts, everything else is shuffled again after it
+                if (!reordering && reason != Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED && player.shuffleModeEnabled &&
+                    player.repeatMode != Player.REPEAT_MODE_ONE && player.currentMediaItemIndex == player.mediaItemCount - 1
+                ) mainHandler.post { if (player.shuffleModeEnabled && !player.hasNextMediaItem()) shuffleAround() }
                 flushListen()
                 currentId = mediaItem?.mediaId?.toLongOrNull()
                 currentStart = System.currentTimeMillis()
@@ -185,6 +204,50 @@ class PlaybackService : MediaLibraryService() {
                 }
             }
         }
+    }
+
+    // ---- Shuffle -------------------------------------------------------------------------------
+
+    private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    /** Queue order before shuffle was turned on, restored when it is turned off. */
+    private var unshuffledIds: List<String>? = null
+    private var reordering = false
+
+    private fun queueItems() = (0 until player.mediaItemCount).map { player.getMediaItemAt(it) }
+
+    /** Rebuilds the queue as [before] + the current song + [after], without interrupting the current song. */
+    private fun arrange(before: List<MediaItem>, after: List<MediaItem>) {
+        val cur = player.currentMediaItemIndex
+        if (cur < 0 || cur >= player.mediaItemCount) return
+        reordering = true
+        try {
+            if (cur + 1 < player.mediaItemCount) player.removeMediaItems(cur + 1, player.mediaItemCount)
+            if (cur > 0) player.removeMediaItems(0, cur)
+            if (before.isNotEmpty()) player.addMediaItems(0, before)
+            if (after.isNotEmpty()) player.addMediaItems(after)
+        } finally { reordering = false }
+    }
+
+    /** The current song first, then every other song of the queue in a new random order. */
+    private fun shuffleAround() {
+        val all = queueItems()
+        val cur = player.currentMediaItemIndex
+        if (all.size < 2 || cur !in all.indices) return
+        arrange(emptyList(), all.filterIndexed { i, _ -> i != cur }.shuffled())
+    }
+
+    /** Puts the queue back in its order from before shuffle; songs added meanwhile go at the end. */
+    private fun unshuffle() {
+        val orig = unshuffledIds ?: return
+        unshuffledIds = null
+        val all = queueItems()
+        val cur = player.currentMediaItemIndex
+        if (cur !in all.indices) return
+        val byId = all.withIndex().groupByTo(LinkedHashMap()) { it.value.mediaId }.mapValues { ArrayDeque(it.value) }
+        val ordered = orig.mapNotNull { byId[it]?.removeFirstOrNull() }.toMutableList()
+        ordered += byId.values.flatten().sortedBy { it.index }
+        val pos = ordered.indexOfFirst { it.index == cur }
+        arrange(ordered.take(pos).map { it.value }, ordered.drop(pos + 1).map { it.value })
     }
 
     // ---- Cast ----------------------------------------------------------------------------------

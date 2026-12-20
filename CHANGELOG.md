@@ -10,6 +10,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); ver
 
 ## Unreleased
 
+### Fixed
+
+- **Shuffle:** the queue is now shuffled too, so *Up next* shows the songs in the order they will play.
+  Shuffle no longer stops partway through the queue (where even Next did nothing); after the last song it
+  shuffles everything again and keeps going.
+
 ## [0.1.8] - 2026-12-19
 
 ### Changed

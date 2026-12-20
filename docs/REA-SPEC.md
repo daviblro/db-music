@@ -57,6 +57,9 @@ and drives the feature list below.
   - More menu: Equalizer, Speed & Pitch, Save playing queue, Clear playing queue, Go to …,
     Add to playlist, Tag editor, Edit lyrics…
   - Queue sheet "Up next": numbered art badges, ⋮, drag handle, current row highlighted.
+  - Shuffle reorders the queue itself: the current song first, the rest in random order, so "Up next" is the
+    real play order. Turning it off restores the earlier order (songs added meanwhile at the end). When the
+    last song starts with shuffle on (repeat one excepted), the others are shuffled again after it, so it never ends.
   - Sleep timer sheet: "PLAYBACK / Sleep timer", circular dial (minutes), "STOPS AT hh:mm",
     preset chips 5m 10m 15m 30m 45m 1h 1h 30m, "Finish current song" switch, Cancel / Start.
   - Lyrics mode replaces art. It shows saved lyrics, else the file's embedded lyrics tag, else a sidecar .lrc;
