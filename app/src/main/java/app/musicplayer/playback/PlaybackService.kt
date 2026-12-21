@@ -187,6 +187,7 @@ class PlaybackService : MediaLibraryService() {
         scope.launch {
             app.settings.state.collect { applySettings(it) }
         }
+        scope.launch { app.player.stopAtEnd.collect { player.pauseAtEndOfMediaItems = it } }
         // listened-time accounting + crossfade-out watcher
         scope.launch {
             lastTick = System.currentTimeMillis()
@@ -196,7 +197,7 @@ class PlaybackService : MediaLibraryService() {
                 if (player.isPlaying) listenedMs += now - lastTick
                 lastTick = now
                 val cf = app.settings.state.value.crossfadeSec * 1000L
-                if (cf > 0 && tail == null && player.isPlaying && player.duration > cf * 2 &&
+                if (cf > 0 && tail == null && !player.pauseAtEndOfMediaItems && player.isPlaying && player.duration > cf * 2 &&
                     player.hasNextMediaItem() && player.repeatMode != Player.REPEAT_MODE_ONE
                 ) {
                     val left = player.duration - player.currentPosition

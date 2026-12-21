@@ -113,6 +113,8 @@ data class AppSettings(
     val replayGainPreampUntagged: Float = 0f,
     val autoPlay: Boolean = false,
     val keepShuffle: Boolean = false,
+    /** Saving in the lyrics editor also writes the lyrics into the audio file. */
+    val embedLyrics: Boolean = false,
     val duckOnFocusLoss: Boolean = true,
     val eqEnabled: Boolean = false,
     val eqBands: String = "",
@@ -188,6 +190,7 @@ class SettingsStore(private val context: Context, scope: CoroutineScope) {
         val rgPreUntagged = floatPreferencesKey("rg_preamp_untagged")
         val autoPlay = booleanPreferencesKey("auto_play")
         val keepShuffle = booleanPreferencesKey("keep_shuffle")
+        val embedLyrics = booleanPreferencesKey("embed_lyrics")
         val duck = booleanPreferencesKey("duck")
         val eqOn = booleanPreferencesKey("eq_on")
         val eqBands = stringPreferencesKey("eq_bands")
@@ -264,6 +267,7 @@ class SettingsStore(private val context: Context, scope: CoroutineScope) {
             replayGainPreampUntagged = p[K.rgPreUntagged] ?: d.replayGainPreampUntagged,
             autoPlay = p[K.autoPlay] ?: d.autoPlay,
             keepShuffle = p[K.keepShuffle] ?: d.keepShuffle,
+            embedLyrics = p[K.embedLyrics] ?: d.embedLyrics,
             duckOnFocusLoss = p[K.duck] ?: d.duckOnFocusLoss,
             eqEnabled = p[K.eqOn] ?: d.eqEnabled,
             eqBands = p[K.eqBands] ?: d.eqBands,
@@ -341,6 +345,7 @@ class SettingsStore(private val context: Context, scope: CoroutineScope) {
     fun setReplayGainPreampUntagged(v: Float) = set(K.rgPreUntagged, v)
     fun setAutoPlay(v: Boolean) = set(K.autoPlay, v)
     fun setKeepShuffle(v: Boolean) = set(K.keepShuffle, v)
+    fun setEmbedLyrics(v: Boolean) = set(K.embedLyrics, v)
     fun setDuck(v: Boolean) = set(K.duck, v)
     fun setEqEnabled(v: Boolean) = set(K.eqOn, v)
     fun setEqBands(v: List<Int>) = set(K.eqBands, v.joinToString(","))

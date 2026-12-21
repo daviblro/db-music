@@ -166,6 +166,26 @@ class PlayerConnection(
         c.addMediaItems(c.currentMediaItemIndex + 1, songs.map { it.toMediaItem() })
     }
 
+    /** Plays [song] from [positionMs] without losing the queue: it goes right after the current song. */
+    fun playNow(song: Song, positionMs: Long) = withController { c ->
+        val next = c.currentMediaItemIndex + 1
+        when {
+            c.mediaItemCount == 0 -> c.setMediaItem(song.toMediaItem(), positionMs)
+            c.currentMediaItem?.mediaId == song.id.toString() -> c.seekTo(positionMs)
+            else -> {
+                if (next >= c.mediaItemCount || c.getMediaItemAt(next).mediaId != song.id.toString()) c.addMediaItem(next, song.toMediaItem())
+                c.seekTo(next, positionMs)
+            }
+        }
+        c.prepare(); fadePlay(c)
+    }
+
+    /** The position right now; [position] only refreshes four times a second. */
+    fun livePosition(): Long = controller?.currentPosition ?: 0
+
+    /** Stop at the end of the current song instead of moving on (the lyrics editor). [PlaybackService] follows it. */
+    val stopAtEnd = MutableStateFlow(false)
+
     fun addToQueue(songs: List<Song>) = withController { c ->
         if (c.mediaItemCount == 0) { play(songs); return@withController }
         c.addMediaItems(songs.map { it.toMediaItem() })

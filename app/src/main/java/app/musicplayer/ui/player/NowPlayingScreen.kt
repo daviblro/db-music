@@ -419,7 +419,7 @@ private fun LyricsView(song: Song, position: Long, onEdit: () -> Unit) {
 }
 
 /** Lyrics keep their glide and fade even when system animations are off, as in the original player. */
-private object FullMotion : MotionDurationScale { override val scaleFactor = 1f }
+internal object FullMotion : MotionDurationScale { override val scaleFactor = 1f }
 
 @Suppress("unused")
 private val unusedWidth = Modifier.width(0.dp)

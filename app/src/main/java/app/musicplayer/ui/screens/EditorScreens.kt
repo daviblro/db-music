@@ -3,14 +3,11 @@ package app.musicplayer.ui.screens
 import app.musicplayer.data.OnlineMetadata
 import app.musicplayer.ui.theme.MonoFamily
 import android.app.Activity
-import android.content.ClipboardManager
-import android.content.Context
 import android.os.Build
 import android.provider.MediaStore
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -27,22 +24,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.foundation.clickable
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.outlined.TravelExplore
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.outlined.CloudDownload
-import androidx.compose.material.icons.outlined.ContentPaste
-import androidx.compose.material.icons.outlined.HideImage
-import androidx.compose.material.icons.outlined.Image
-import androidx.compose.material.icons.outlined.ImageSearch
-import androidx.compose.material.icons.outlined.FileOpen
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -63,17 +51,15 @@ import androidx.compose.ui.unit.dp
 import app.musicplayer.App
 import app.musicplayer.data.Song
 import app.musicplayer.data.TagWriter
-import app.musicplayer.data.db.LyricsEntity
 import app.musicplayer.ui.LocalActions
 import app.musicplayer.ui.components.Artwork
-import app.musicplayer.ui.player.Lyrics
 import kotlinx.coroutines.launch
 
 /** Runs [onGranted] once the user grants write access to the songs (API 30+ consent dialog). */
 @Composable
-private fun rememberWriteAccess(onGranted: () -> Unit): (List<Song>) -> Unit {
+internal fun rememberWriteAccess(onDenied: () -> Unit = {}, onGranted: () -> Unit): (List<Song>) -> Unit {
     val ctx = LocalContext.current
-    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { if (it.resultCode == Activity.RESULT_OK) onGranted() }
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { if (it.resultCode == Activity.RESULT_OK) onGranted() else onDenied() }
     return { songs ->
         // Folder-granted documents are already writable; MediaStore songs need the consent dialog.
         val media = songs.filter { !it.isDocument }
@@ -203,116 +189,10 @@ private fun CoverButton(icon: androidx.compose.ui.graphics.vector.ImageVector, l
     }
 }
 
-@Composable
-fun LyricsEditorScreen(id: Long) {
-    val app = App.instance
-    val actions = LocalActions.current
-    val ctx = LocalContext.current
-    val lib by app.repository.library.collectAsState()
-    val song = lib.byId[id] ?: return
-    val stored by app.db.dao().lyrics(id).collectAsState(initial = null)
-    var text by remember { mutableStateOf<String?>(null) }
-    var editing by remember { mutableStateOf(false) }
-    var askEmbed by remember { mutableStateOf(false) }
-    var search by remember { mutableStateOf(false) }
-    LaunchedEffect(stored) {
-        if (text == null) text = stored?.text ?: TagWriter.readLyrics(ctx, song) ?: Lyrics.sidecar(song) ?: ""
-        if (!text.isNullOrEmpty()) editing = true
-    }
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) ctx.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }?.let { text = it; editing = true }
-    }
-    fun paste() {
-        val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        val clip = cm.primaryClip?.getItemAt(0)?.coerceToText(ctx)?.toString()
-        if (clip.isNullOrEmpty()) actions.toast("Clipboard is empty") else { text = clip; editing = true }
-    }
-    val embed = rememberWriteAccess {
-        app.scope.launch {
-            val r = TagWriter.write(ctx, song, mapOf("Lyrics" to text.orEmpty()))
-            actions.toast(if (r.isSuccess) "Lyrics embedded successfully" else "Error: ${r.exceptionOrNull()?.message}")
-            actions.nav.popBackStack()
-        }
-    }
-    val parsed = remember(text) { text?.let { Lyrics.parse(it) } }
-    val lineCount = text.orEmpty().lines().count { it.isNotBlank() }
-    androidx.compose.material3.Scaffold(
-        topBar = { SimpleTopBar("Edit lyrics") },
-        floatingActionButton = {
-            androidx.compose.material3.FloatingActionButton(onClick = {
-                app.scope.launch { app.db.dao().saveLyrics(LyricsEntity(id, text.orEmpty())) }
-                askEmbed = true
-            }, containerColor = MaterialTheme.colorScheme.primaryContainer, shape = RoundedCornerShape(18.dp)) { Icon(Icons.Default.Check, "Save lyrics") }
-        },
-        containerColor = MaterialTheme.colorScheme.background,
-        contentWindowInsets = androidx.compose.foundation.layout.WindowInsets(0),
-    ) { pad ->
-        Column(Modifier.padding(pad).fillMaxSize().imePadding()) {
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 19.dp, vertical = 8.dp)) {
-                Artwork(song.artUri, Modifier.size(56.dp), RoundedCornerShape(12.dp))
-                Spacer(Modifier.width(14.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(song.title, style = MaterialTheme.typography.titleLarge, maxLines = 1)
-                    Text(song.artist, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
-                }
-                Text(
-                    "$lineCount ${if (lineCount == 1) "line" else "lines"}${if (parsed?.synced == true) " · synced" else ""}",
-                    fontFamily = MonoFamily, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary,
-                )
-            }
-            if (!editing) {
-                androidx.compose.material3.Surface(shape = RoundedCornerShape(26.dp), color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth().padding(horizontal = 19.dp, vertical = 10.dp)) {
-                    Column {
-                        SourceRow(Icons.Outlined.ContentPaste, "Paste from clipboard", "Plain or .lrc") { paste() }
-                        SourceRow(Icons.Outlined.TravelExplore, "Search online", "Plain or synced") { search = true }
-                        SourceRow(Icons.Outlined.FileOpen, "Open .lrc / .ttml / .txt file", "From device") { picker.launch(arrayOf("*/*")) }
-                        SourceRow(Icons.Outlined.Edit, "Start new", "Write from scratch") { text = ""; editing = true }
-                    }
-                }
-            } else {
-                OutlinedTextField(
-                    value = text.orEmpty(), onValueChange = { text = it }, placeholder = { Text("Paste synced or normal lyrics here") },
-                    textStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = if (parsed?.synced == true) MonoFamily else null),
-                    shape = RoundedCornerShape(18.dp),
-                    modifier = Modifier.fillMaxWidth().weight(1f).padding(horizontal = 19.dp, vertical = 6.dp),
-                )
-                androidx.compose.material3.Surface(shape = RoundedCornerShape(50), color = MaterialTheme.colorScheme.surfaceContainerHigh, modifier = Modifier.padding(start = 19.dp, bottom = 16.dp, top = 4.dp)) {
-                    Row(Modifier.padding(horizontal = 6.dp)) {
-                        IconButton(onClick = { search = true }) { Icon(Icons.Outlined.TravelExplore, "Search online") }
-                        IconButton(onClick = { paste() }) { Icon(Icons.Outlined.ContentPaste, "Paste from clipboard") }
-                        IconButton(onClick = { picker.launch(arrayOf("*/*")) }) { Icon(Icons.Outlined.FileOpen, "Open .lrc / .ttml / .txt file") }
-                    }
-                }
-            }
-        }
-    }
-    if (search) LyricsSearchSheet(song, onDismiss = { search = false }) { text = it; editing = true; search = false }
-    if (askEmbed) AlertDialog(
-        onDismissRequest = { askEmbed = false; actions.nav.popBackStack() },
-        title = { Text("Embed lyrics in the song?") },
-        text = { Text("Lyrics are saved in the app. Embedding also writes them into the audio file's tags.") },
-        confirmButton = { TextButton(onClick = { askEmbed = false; embed(listOf(song)) }) { Text("Embed") } },
-        dismissButton = { TextButton(onClick = { askEmbed = false; actions.nav.popBackStack() }) { Text("Save") } },
-    )
-}
-
-@Composable
-private fun SourceRow(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, subtitle: String, onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 18.dp, vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-        androidx.compose.material3.Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.secondaryContainer, modifier = Modifier.size(44.dp)) { Icon(icon, null, Modifier.padding(11.dp)) }
-        Spacer(Modifier.width(14.dp))
-        Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.titleMedium)
-            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
-}
-
 /** LRCLIB search: each result offers its normal and/or synced lyrics. */
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
-private fun LyricsSearchSheet(song: Song, onDismiss: () -> Unit, onPick: (String) -> Unit) {
+internal fun LyricsSearchSheet(song: Song, onDismiss: () -> Unit, onPick: (String) -> Unit) {
     var query by remember { mutableStateOf(song.title) }
     var artist by remember { mutableStateOf(if (song.artist == "Unknown") "" else song.artist) }
     var results by remember { mutableStateOf<List<OnlineMetadata.LyricsMatch>?>(null) }

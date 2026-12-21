@@ -161,6 +161,8 @@ fun AppRoot(openPlayerRequest: Int, externalUri: Uri?, shortcut: Pair<String, Lo
     val route = backStack?.destination?.route
     val tabs = TAB_SPECS.filter { it.tab in settings.tabs }.sortedBy { settings.tabs.indexOf(it.tab) }
     val isTabRoot = tabs.any { it.route == route }
+    // The lyrics editor has its own player controls and handles the bottom insets itself
+    val ownBottomBar = route == "lyrics/{id}"
 
     LaunchedEffect(openPlayerRequest) { if (openPlayerRequest > 0 && ps.current != null) actions.playerExpanded = true }
     LaunchedEffect(externalUri) { externalUri?.let { app.player.playUri(it); actions.playerExpanded = true } }
@@ -217,7 +219,7 @@ fun AppRoot(openPlayerRequest: Int, externalUri: Uri?, shortcut: Pair<String, Lo
                     snackbarHost = { SnackbarHost(snackbar) },
                     topBar = { if (isTabRoot) SearchPill(onMenu = { actions.openDrawer() }) },
                     bottomBar = {
-                        Column {
+                        if (!ownBottomBar) Column {
                             if (ps.current != null || ps.externalItem != null) MiniPlayer()
                             if (isTabRoot) {
                                 NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer) {

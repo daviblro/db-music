@@ -66,7 +66,18 @@ and drives the feature list below.
     with none, "No embedded lyrics found · Tap to edit".
     Synced view: Roboto bold 32sp / 37sp line height, centered; current line held at the vertical centre; other lines
     at 28% opacity; on each line change a ~1.6 s eased glide while the new line brightens and the old one dims;
-    48dp top / 64dp bottom edge fades. Runs even with system animations off.
+    48dp top / 64dp bottom edge fades. Runs even with system animations off. Line times include the `[offset:]` tag.
+* **Edit lyrics** (clone's own design): no mini player; a dock with offset, seek bar, −3 s / play / +3 s and Stamp, which
+  shrinks to one row above the keyboard. Two views of the same text: *Timing* (*Lines* while plain) and *Raw*.
+  - Timing: a row per line, the playing one highlighted and kept a third of the way down; dragging the list stops that
+    until **Follow** or Play. Tapping a row seeks to it and opens its tools: Now, −0.1 s / +0.1 s, edit, insert below,
+    clear time, delete. Long-pressing a time sets it to now. Repeated timestamps become separate lines.
+  - Stamp times the picked line, else the first without a time, and moves to the next line with words.
+  - Offset: ±100 ms steps (hold to repeat), ±30 s, tap the value to type it. + shows lines later. Saved as the LRC
+    `[offset:]` tag, whose sign is the opposite; line times never change, and times below zero are held at 00:00.
+  - It controls the song being edited: if another one is loaded, Play adds the edited song after it and jumps there.
+    While the screen is open, playback stops at the end of the song and doesn't crossfade.
+  - Saving stores the text in the app and, with "Embed in audio file" on, in the file's tag too.
 * **Search**: back arrow + text field, filter chips All/Songs/Albums/Artists/…, sections
   "RECENTLY PLAYED", results grouped "4 SONGS", "1 ALBUM" with matched text highlighted.
 * **Album detail**: blurred art backdrop, centered art, title, "2018 · 4 Songs · 2m",

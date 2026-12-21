@@ -10,6 +10,24 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); ver
 
 ## Unreleased
 
+### Added
+
+- **Edit lyrics:** play the song while you edit, with a seek bar and 3-second jumps, and see synced lyrics follow it
+  live. Tap a line to jump to it, set it to the current time, nudge it by 0.1 s, or edit, add and delete lines.
+- **Edit lyrics:** time plain lyrics by tapping **Stamp** as each line starts.
+- **Edit lyrics:** an offset with − / + buttons shows all lines earlier or later. The original times are kept, so it
+  can be changed or reset at any time.
+- **Edit lyrics:** undo and redo, and a question before leaving with unsaved changes.
+
+### Changed
+
+- **Edit lyrics** has more room for the text. Writing the lyrics into the audio file is now a switch in its ⋮ menu
+  instead of a question after every save.
+
+### Fixed
+
+- **Now playing › Lyrics:** the offset stored in some synced lyrics files is no longer ignored.
+
 ## [0.1.9] - 2026-12-20
 
 ### Fixed
