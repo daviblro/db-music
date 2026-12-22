@@ -10,6 +10,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); ver
 
 ## Unreleased
 
+## [0.1.11] - 2026-12-22
+
 ### Changed
 
 - The app is now called **DLMusic** and has a new icon, on the home screen, in **Settings › About** and in
@@ -182,6 +184,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); ver
 - **Settings › About › Check for updates** installs new versions from inside the app, and a *What's new* dialog
   after an update shows what changed.
 
+[0.1.11]: https://github.com/daviblro/dl-music/releases/tag/v0.1.11
 [0.1.10]: https://github.com/daviblro/dl-music/releases/tag/v0.1.10
 [0.1.9]: https://github.com/daviblro/dl-music/releases/tag/v0.1.9
 [0.1.8]: https://github.com/daviblro/dl-music/releases/tag/v0.1.8
