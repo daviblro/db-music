@@ -140,7 +140,7 @@ Measurements were taken from UI-automator dumps of both apps on the same emulato
 * No Play Billing: every paid feature is unlocked and the drawer's purchase card is omitted. The Music+ features
   (32-band EQ, AutoEq, custom decoder, tags and covers download) are all included.
 * Oto's decoder also covers Opus and FLAC; here those use Android's own decoders. DSD is converted to PCM (no DoP).
-* Visual identity is this app's own (DLMusic): icons, widget artwork, launcher icon and font
+* Visual identity is this app's own (DB Music): icons, widget artwork, launcher icon and font
   (Google Sans instead of the proprietary Product Sans) are not copied from Oto.
 * Compared screen by screen with Oto premium. AutoEq's Bass+, Treble+ and V-shape targets are this app's own
   shelf filters, since Oto's target curves are not published.

@@ -94,7 +94,7 @@ object BackupManager {
     /** Writes a dated backup into a SAF tree folder (automatic backups). */
     suspend fun createInFolder(ctx: Context, tree: Uri): Result<Unit> {
         val dir = DocumentFile.fromTreeUri(ctx, tree) ?: return Result.failure(IllegalStateException("Choose folder"))
-        val name = "DLMusic-backup-" + SimpleDateFormat("yyyy-MM-dd-HHmm", Locale.US).format(Date()) + ".json"
+        val name = "DB-Music-backup-" + SimpleDateFormat("yyyy-MM-dd-HHmm", Locale.US).format(Date()) + ".json"
         val file = dir.createFile("application/json", name) ?: return Result.failure(IllegalStateException("Couldn't create backup"))
         return create(ctx, file.uri)
     }

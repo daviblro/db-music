@@ -1,16 +1,16 @@
 name: Bug report
-description: Something in DLMusic does not work as it should.
+description: Something in DB Music does not work as it should.
 labels: [bug]
 body:
   - type: markdown
     attributes:
       value: |
-        Thanks for reporting. Please first update to the [latest release](https://github.com/daviblro/dl-music/releases/latest) and [search the existing issues](https://github.com/daviblro/dl-music/issues?q=is%3Aissue).
-        Security problems: do not use this form, see [SECURITY.md](https://github.com/daviblro/dl-music/blob/main/SECURITY.md).
+        Thanks for reporting. Please first update to the [latest release](https://github.com/daviblro/db-music/releases/latest) and [search the existing issues](https://github.com/daviblro/db-music/issues?q=is%3Aissue).
+        Security problems: do not use this form, see [SECURITY.md](https://github.com/daviblro/db-music/blob/main/SECURITY.md).
   - type: input
     id: version
     attributes:
-      label: DLMusic version
+      label: DB Music version
       description: Shown in Settings › About.
       placeholder: "0.1.10"
     validations:

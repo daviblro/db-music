@@ -199,7 +199,7 @@ object Updater {
             .firstOrNull { it.size == 2 && it[1].removePrefix("*") == file }?.get(0)?.lowercase()
 
     private fun get(url: String) = http.newCall(
-        Request.Builder().url(url).header("Accept", "application/vnd.github+json").header("User-Agent", "DLMusic-updater").build(),
+        Request.Builder().url(url).header("Accept", "application/vnd.github+json").header("User-Agent", "DBMusic-updater").build(),
     ).execute().also { if (!it.isSuccessful) { it.close(); throw IOException("Update server answered ${it.code}") } }
 
     private suspend fun download(ctx: Context, release: Release): File {

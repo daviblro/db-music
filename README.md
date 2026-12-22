@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="docs/branding/icon.png" width="96" alt="DLMusic icon">
+  <img src="docs/branding/icon.png" width="96" alt="DB Music icon">
 </p>
 
-<h1 align="center">DLMusic: an offline music player for Android</h1>
+<h1 align="center">DB Music: an offline music player for Android</h1>
 
 <p align="center">
   Free local music player for the songs on your phone (MP3, FLAC, APE, WavPack, DSD and more),
@@ -10,18 +10,18 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/daviblro/dl-music/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/daviblro/dl-music?label=download"></a>
-  <a href="https://github.com/daviblro/dl-music/releases"><img alt="Downloads" src="https://img.shields.io/github/downloads/daviblro/dl-music/total"></a>
-  <a href="https://github.com/daviblro/dl-music/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/daviblro/dl-music/actions/workflows/ci.yml/badge.svg?branch=main"></a>
+  <a href="https://github.com/daviblro/db-music/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/daviblro/db-music?label=download"></a>
+  <a href="https://github.com/daviblro/db-music/releases"><img alt="Downloads" src="https://img.shields.io/github/downloads/daviblro/db-music/total"></a>
+  <a href="https://github.com/daviblro/db-music/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/daviblro/db-music/actions/workflows/ci.yml/badge.svg?branch=main"></a>
   <img alt="Platform: Android 9 and later" src="https://img.shields.io/badge/platform-Android%209%2B-3DDC84">
 </p>
 
 ## Download
 
-**[Download the latest DLMusic APK for Android](https://github.com/daviblro/dl-music/releases/latest)**
+**[Download the latest DB Music APK for Android](https://github.com/daviblro/db-music/releases/latest)**
 
 Open the `.apk` file on your phone and allow your browser or file manager to install apps when Android asks.
-`SHA256SUMS.txt` in each release lists the checksums. After that, DLMusic updates itself from this repository
+`SHA256SUMS.txt` in each release lists the checksums. After that, DB Music updates itself from this repository
 (**Settings › About › Check for updates**).
 
 **Requirements:** Android 9 or later.
@@ -48,7 +48,7 @@ Open the `.apk` file on your phone and allow your browser or file manager to ins
 
 ## FAQ
 
-**Is DLMusic free?** Yes. No ads, no premium tier; every feature is included.
+**Is DB Music free?** Yes. No ads, no premium tier; every feature is included.
 
 **Does it work offline?** Yes. It plays the files on your phone. It only uses the internet for optional things such as
 artist images, looking up lyrics, tags and covers, AutoEq profiles, casting and app updates.
@@ -66,17 +66,17 @@ With JDK 21 and the Android SDK (platform `android-37.2`, NDK 29.0.14206865 and 
 ./gradlew :app:assembleDebug
 ```
 
-DLMusic is written in Kotlin with Jetpack Compose and Media3. See [docs/development.md](docs/development.md) for
+DB Music is written in Kotlin with Jetpack Compose and Media3. See [docs/development.md](docs/development.md) for
 testing, signing and releases, and [CHANGELOG.md](CHANGELOG.md) for what changed in each version.
 
 ## Reporting a problem
 
-[Open an issue](https://github.com/daviblro/dl-music/issues/new/choose) with your DLMusic version, phone model and
+[Open an issue](https://github.com/daviblro/db-music/issues/new/choose) with your DB Music version, phone model and
 Android version. See [CONTRIBUTING.md](CONTRIBUTING.md) for what helps.
 
 ## License
 
-DLMusic is released under the [MIT License](LICENSE): use, change and share it freely. It includes parts by others under
+DB Music is released under the [MIT License](LICENSE): use, change and share it freely. It includes parts by others under
 their own licenses:
 
 Fonts: Google Sans and Roboto Mono, both under the SIL Open Font License. Decoders: WavPack and the Monkey's Audio
@@ -84,6 +84,6 @@ SDK, both BSD-3-Clause. AutoEq data (fetched at run time) is MIT. Texts in [docs
 
 ---
 
-DLMusic is an independent project. Its screens and features are modelled on Oto Music
+DB Music is an independent project. Its screens and features are modelled on Oto Music
 ([docs/REA-SPEC.md](docs/REA-SPEC.md)), but it contains no code, images or branding from it and is not affiliated with
 it.

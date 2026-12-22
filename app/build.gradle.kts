@@ -74,8 +74,9 @@ android {
     }
 }
 
-// <appDisplayName>-<version>-release.apk, the name the release workflow publishes and the updater looks for
-base.archivesName = "${providers.gradleProperty("appDisplayName").get()}-$appVersionName"
+// <appDisplayName>-<version>-release.apk, the name the release workflow publishes. Spaces become hyphens, because
+// GitHub renames release files that have spaces; scripts/release_notes.py does the same.
+base.archivesName = "${providers.gradleProperty("appDisplayName").get().replace(' ', '-')}-$appVersionName"
 
 ksp { arg("room.generateKotlin", "true") }
 

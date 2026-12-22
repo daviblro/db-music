@@ -728,7 +728,7 @@ private fun BackupPage() {
             }
         }
         group("Manual") {
-            ClickRow("Create backup", "Save a backup file to a location you choose") { create.launch("DLMusic-backup.json") }
+            ClickRow("Create backup", "Save a backup file to a location you choose") { create.launch("DB-Music-backup.json") }
             Divider()
             ClickRow("Restore from backup", "Merge data from a backup file into the app") { open.launch(arrayOf("application/json", "application/zip", "*/*")) }
         }
