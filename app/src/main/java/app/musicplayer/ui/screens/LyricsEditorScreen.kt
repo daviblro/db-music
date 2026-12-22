@@ -230,9 +230,10 @@ private fun LyricsEditor(song: Song) {
 
     LaunchedEffect(song.id) {
         if (s.loaded) return@LaunchedEffect
-        val stored = app.db.dao().lyrics(song.id).first()?.text?.takeIf { it.isNotBlank() }
+        val stored = app.db.dao().lyrics(song.id).first()
         val inFile = TagWriter.readLyrics(ctx, song).orEmpty()
-        s.load(stored ?: inFile.ifBlank { withContext(Dispatchers.IO) { Lyrics.sidecar(song) }.orEmpty() })
+        s.sidecar = withContext(Dispatchers.IO) { Lyrics.sidecar(song) }
+        s.load(Lyrics.choose(stored, Lyrics.best(inFile, s.sidecar)).orEmpty())
         s.embedded = inFile
     }
     // Follows playback closely while the screen is showing
@@ -264,7 +265,10 @@ private fun LyricsEditor(song: Song) {
             val text = s.text
             val r = TagWriter.write(ctx, song, mapOf("Lyrics" to text))
             withContext(Dispatchers.Main) {
-                if (r.isSuccess) s.embedded = text
+                if (r.isSuccess) {
+                    s.embedded = text
+                    app.db.dao().saveLyrics(LyricsEntity(song.id, text, s.fileKind.ordinal))
+                }
                 finish(if (r.isSuccess) "Saved and embedded in the file" else "Saved in the app, but not in the file: ${r.exceptionOrNull()?.message}")
             }
         }
@@ -272,7 +276,8 @@ private fun LyricsEditor(song: Song) {
     fun save(thenLeave: Boolean = false) {
         leaveAfterSave = thenLeave
         val text = s.text
-        app.scope.launch { app.db.dao().saveLyrics(LyricsEntity(song.id, text)) }
+        val saved = LyricsEntity(song.id, text, s.fileKind.ordinal)
+        app.scope.launch { app.db.dao().saveLyrics(saved) }
         s.markSaved()
         val untimed = s.doc.textLines - s.doc.timedTextLines
         when {
@@ -406,6 +411,7 @@ private fun ModeStrip(s: LyricsEditorState, empty: Boolean) {
         !s.loaded -> ""
         total == 0 -> "EMPTY"
         s.showTimes && d.timedTextLines < total -> "SYNCING · ${d.timedTextLines}/$total"
+        d.wordSynced -> "WORD-SYNCED · $total"
         d.synced -> "SYNCED · $total $lines"
         else -> "PLAIN · $total $lines"
     }
@@ -462,22 +468,24 @@ private fun RowScope.SourceCard(icon: ImageVector, label: String, onClick: () ->
 // ---------------------------------------------------------------- raw text
 
 /** Colours the time tags so a new line is easy to tell from a wrapped one. */
-private class TimeTagColors(private val color: Color) : VisualTransformation {
-    override fun filter(text: AnnotatedString) = TransformedText(
-        AnnotatedString(text.text, LyricsDoc.timeTag.findAll(text.text).map { AnnotatedString.Range(SpanStyle(color = color, fontWeight = FontWeight.Medium), it.range.first, it.range.last + 1) }.toList()),
-        OffsetMapping.Identity,
-    )
-    override fun equals(other: Any?) = other is TimeTagColors && other.color == color
-    override fun hashCode() = color.hashCode()
+private data class TimeTagColors(private val line: Color, private val word: Color) : VisualTransformation {
+    override fun filter(text: AnnotatedString): TransformedText {
+        fun spans(tag: Regex, style: SpanStyle) = tag.findAll(text.text).map { AnnotatedString.Range(style, it.range.first, it.range.last + 1) }
+        return TransformedText(
+            AnnotatedString(text.text, (spans(LyricsDoc.timeTag, SpanStyle(color = line, fontWeight = FontWeight.Medium)) + spans(LyricsDoc.wordTag, SpanStyle(color = word))).toList()),
+            OffsetMapping.Identity,
+        )
+    }
 }
 
 @Composable
 private fun RawEditor(s: LyricsEditorState, focus: FocusRequester) {
     val primary = MaterialTheme.colorScheme.primary
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
     OutlinedTextField(
         value = s.raw, onValueChange = s::type, placeholder = { Text("Type or paste plain or synced lyrics") },
         textStyle = if (s.doc.synced) mono.copy(fontSize = 14.sp, lineHeight = 22.sp) else MaterialTheme.typography.bodyLarge,
-        visualTransformation = remember(primary) { TimeTagColors(primary) },
+        visualTransformation = remember(primary, muted) { TimeTagColors(primary, muted) },
         shape = RoundedCornerShape(16.dp),
         modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp).padding(bottom = 8.dp).focusRequester(focus),
     )

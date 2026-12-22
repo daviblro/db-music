@@ -1,6 +1,7 @@
 package app.musicplayer.data.db
 
 import android.content.Context
+import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Database
 import androidx.room.Entity
@@ -47,8 +48,12 @@ data class FavoriteEntity(@PrimaryKey val songId: Long, val added: Long = System
 @Entity(primaryKeys = ["type", "key"])
 data class PinnedEntity(val type: String, val key: String, val added: Long = System.currentTimeMillis())
 
+/**
+ * Lyrics saved in the app. [fileKind] is the kind (ordinal of LyricsKind) of the song file's own lyrics at that time, so
+ * better ones that arrive in the file later can take over. For lyrics saved before 0.1.14 it is 2, synced by line.
+ */
 @Entity
-data class LyricsEntity(@PrimaryKey val songId: Long, val text: String)
+data class LyricsEntity(@PrimaryKey val songId: Long, val text: String, @ColumnInfo(defaultValue = "2") val fileKind: Int)
 
 @Entity
 data class BlacklistEntity(@PrimaryKey val path: String)
@@ -176,7 +181,7 @@ interface MusicDao {
         PinnedEntity::class, LyricsEntity::class, BlacklistEntity::class, SearchHistoryEntity::class,
         PlaylistFolderEntity::class,
     ],
-    version = 2,
+    version = 3,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -190,9 +195,16 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /** 0.1.14: [LyricsEntity.fileKind]. */
+        val MIGRATION_2_3 = object : androidx.room.migration.Migration(2, 3) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `LyricsEntity` ADD COLUMN `fileKind` INTEGER NOT NULL DEFAULT 2")
+            }
+        }
+
         fun create(context: Context): AppDatabase =
             Room.databaseBuilder(context, AppDatabase::class.java, "music.db")
-                .addMigrations(MIGRATION_1_2)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                 .fallbackToDestructiveMigration(true)
                 .build()
     }

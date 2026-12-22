@@ -10,6 +10,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); ver
 
 ## Unreleased
 
+### Added
+
+- **Now playing › Lyrics:** word-synced lyrics (enhanced LRC) light up word by word as the song plays. Songs or lines
+  that only have a time per line look the same as before.
+- **Edit lyrics** understands word-synced lyrics: the times of the words are kept when you edit a line's text, and move
+  along when you change its time or the offset. **Search online** offers word-synced lyrics for songs that have them.
+
+### Changed
+
+- **Now playing › Lyrics** and **Edit lyrics** use the best lyrics a song comes with, word-synced first, then synced,
+  then plain. If a song's file gets a better kind than the lyrics you saved in the app, the file's are shown.
+
 ### Fixed
 
 - **Now playing › Lyrics** and **Edit lyrics** now show the lyrics stored in `.opus` files.

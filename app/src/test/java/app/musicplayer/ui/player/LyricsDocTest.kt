@@ -1,5 +1,6 @@
 package app.musicplayer.ui.player
 
+import app.musicplayer.data.db.LyricsEntity
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -71,4 +72,83 @@ class LyricsDocTest {
 
     @Test fun playerAppliesTheOffset() =
         assertEquals(listOf(LyricLine(1200, "a"), LyricLine(2200, "b")), Lyrics.parse("[offset:-200]\n[00:02.00]b\n[00:01.00]a\nuntimed").lines)
+
+    private val sample = "[00:10.02]<00:10.02>Antes <00:10.82>do <00:10.92>meu <00:11.14>vô <00:11.49>morrer<00:12.52>\n[00:13.00] by line\n[00:20.00]<00:20.00>uh-<00:20.50>huh"
+    private fun line(s: String) = LyricsDoc.parse(s).lines[0]
+    /** The first line of [s] after [change], as written to the file. */
+    private fun edited(s: String, change: (EditLine) -> EditLine) = LyricsDoc.parse(s).update(0, change).toLrc()
+
+    @Test fun wordTimesRoundTripAndNeverShow() {
+        val doc = LyricsDoc.parse(sample)
+        assertEquals(sample, doc.toLrc())
+        assertEquals(listOf("Antes do meu vô morrer", "by line", "uh-huh"), doc.lines.map { it.text })
+        assertEquals(listOf("Antes ", "do ", "meu ", "vô ", "morrer", ""), doc.lines[0].words.map { it.text })
+        assertEquals(listOf(true, false, true), Lyrics.parse(sample).lines.map { it.words.isNotEmpty() })
+        assertEquals(listOf("Antes do meu vô morrer", "by line", "uh-huh"), Lyrics.parse(sample).lines.map { it.text })
+    }
+
+    @Test fun wordTimesWithSpacesAroundThem() {
+        assertEquals("[00:01.00]<00:01.00>A <00:02.00>B<00:03.00>", LyricsDoc.parse("[00:01.00] <00:01.00> A <00:02.00> B <00:03.00>").toLrc())
+        assertEquals("[00:01.00]<00:01.00>Oh <00:02.00>yes", LyricsDoc.parse("[00:01.00] Oh <00:02.00> yes").toLrc())
+        assertEquals("[00:01.00]<00:01.00>no line time", LyricsDoc.parse("<00:01.00>no line time").toLrc())
+        assertEquals("[00:01.00]", LyricsDoc.parse("[00:01.00]<00:01.00>").toLrc())
+    }
+
+    @Test fun repeatedLinesGetTheirOwnWordTimes() =
+        assertEquals("[00:05.00]<00:05.00>a <00:06.00>b\n[00:15.00]<00:15.00>a <00:16.00>b", LyricsDoc.parse("[00:15.00][00:05.00]<00:05.00>a <00:06.00>b").toLrc())
+
+    @Test fun wordTimesFollowTheLine() {
+        val s = "[00:01.00]<00:01.00>a <00:02.00>b<00:03.00>"
+        assertEquals("[00:04.50]<00:04.50>a <00:05.50>b<00:06.50>", edited(s) { it.at(4500) })
+        assertEquals("a b", edited(s) { it.at(null) })
+        val shown = Lyrics.parse("[offset:-200]\n$s").lines[0]
+        assertEquals(1200L, shown.timeMs)
+        assertEquals(listOf(1200L, 2200L, 3200L), shown.words.map { it.timeMs })
+        assertEquals("<00:00.00>a <00:01.50>b", LyricsDoc.shiftWords("<00:00.20>a <00:02.00>b", -500))
+    }
+
+    @Test fun editingTheTextKeepsWordTimes() {
+        val s = "[00:01.00]<00:01.00>one <00:02.00>two <00:03.00>thr<00:03.50>ee<00:04.00>"
+        fun to(new: String) = edited(s) { it.withText(new) }.removePrefix("[00:01.00]")
+        assertEquals("<00:01.00>One <00:02.00>too, <00:03.00>thr<00:03.50>ee<00:04.00>", to("One too, three"))
+        assertEquals("<00:01.00>one <00:03.00>thr<00:03.50>ee<00:04.00>", to("one three"))
+        assertEquals("<00:02.00>two <00:03.00>thr<00:03.50>ee<00:04.00>", to("two three"))
+        assertEquals("<00:01.00>one and <00:02.00>two <00:03.00>thr<00:03.50>ee<00:04.00>", to("one and two three"))
+        assertEquals("<00:01.00>so one <00:02.00>two <00:03.00>thr<00:03.50>ee<00:04.00>", to("so one two three"))
+        assertEquals("<00:01.00>something else<00:04.00>", to("something else"))
+        assertEquals("[00:01.00]", edited(s) { it.withText("") })
+        assertEquals("[00:01.00] new", edited("[00:01.00] old") { it.withText("new") })
+    }
+
+    @Test fun editedTextIsAlwaysWhatTheWordsAddUpTo() {
+        val s = "[00:01.00]<00:01.00>one <00:02.00>two <00:02.50><00:03.00>thr<00:03.50>ee four<00:04.00>"
+        val pool = listOf("one", "two", "three", "four", "x", "a longer")
+        for (n in 0 until 6 * 6 * 6 * 6) {
+            val new = listOf(n % 6, n / 6 % 6, n / 36 % 6, n / 216).take(1 + n % 4).joinToString(" ") { pool[it] }
+            val e = line(s).withText(new)
+            assertEquals(new, e.words.joinToString("") { it.text })
+            assertEquals(e.words.map { it.timeMs }.sorted(), e.words.map { it.timeMs })
+        }
+    }
+
+    @Test fun kinds() {
+        assertEquals(LyricsKind.WORD_SYNCED, LyricsKind.of(sample))
+        assertEquals(LyricsKind.SYNCED, LyricsKind.of("[00:01.00] a"))
+        assertEquals(LyricsKind.PLAIN, LyricsKind.of("a"))
+        assertEquals(listOf(LyricsKind.NONE, LyricsKind.NONE), listOf(null, " \n").map(LyricsKind::of))
+    }
+
+    @Test fun theBestLyricsAreShown() {
+        val synced = "[00:01.00] a"; val word = "[00:01.00]<00:01.00>a"
+        assertEquals(synced, Lyrics.best("a", synced))
+        assertEquals("tag", Lyrics.best("tag", "file"))
+        assertNull(Lyrics.best("", null))
+        fun shown(saved: String, savedOver: LyricsKind, inFile: String?) = Lyrics.choose(LyricsEntity(1, saved, savedOver.ordinal), inFile)
+        assertEquals("word times that arrive later win", word, shown(synced, LyricsKind.SYNCED, word))
+        assertEquals("a choice made over them stays", synced, shown(synced, LyricsKind.WORD_SYNCED, word))
+        assertEquals("never a worse or equal kind", word, shown(word, LyricsKind.NONE, synced))
+        assertEquals("a", shown("a", LyricsKind.NONE, "b"))
+        assertEquals(word, shown("", LyricsKind.WORD_SYNCED, word))
+        assertEquals(word, Lyrics.choose(null, word))
+    }
 }

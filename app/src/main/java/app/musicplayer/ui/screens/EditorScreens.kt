@@ -189,7 +189,7 @@ private fun CoverButton(icon: androidx.compose.ui.graphics.vector.ImageVector, l
     }
 }
 
-/** LRCLIB search: each result offers its normal and/or synced lyrics. */
+/** LRCLIB search: each result offers the kinds of lyrics it has, normal, synced by line or synced by word. */
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 internal fun LyricsSearchSheet(song: Song, onDismiss: () -> Unit, onPick: (String) -> Unit) {
@@ -219,9 +219,10 @@ internal fun LyricsSearchSheet(song: Song, onDismiss: () -> Unit, onPick: (Strin
                         Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
                             Text(r.title, style = MaterialTheme.typography.titleMedium, maxLines = 1)
                             Text("${r.artist} · ${r.album} · ${r.durationSec / 60}:${"%02d".format(r.durationSec % 60)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
+                            androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
                                 if (r.plain.isNotBlank()) AssistChip(onClick = { onPick(r.plain) }, label = { Text("Normal lyrics") })
                                 if (r.synced.isNotBlank()) AssistChip(onClick = { onPick(r.synced) }, label = { Text("Synced lyrics") })
+                                if (r.wordSynced.isNotBlank()) AssistChip(onClick = { onPick(r.wordSynced) }, label = { Text("Word-synced lyrics") })
                             }
                         }
                     }

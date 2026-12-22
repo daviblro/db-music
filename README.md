@@ -32,8 +32,8 @@ Open the `.apk` file on your phone and allow your browser or file manager to ins
 
 - **Music library**: Home, Albums, Songs, Playlists, Artists, Genres and a folder browser, with sorting, list or grid
   views and shuffle. Tabs and Home rows can be reordered or hidden.
-- **Synced lyrics** (LRC): tap a line to jump to it, find lyrics on [lrclib.net](https://lrclib.net), and edit or
-  time them while the song plays.
+- **Synced lyrics** (LRC), by line or word by word: tap a line to jump to it, find lyrics on
+  [lrclib.net](https://lrclib.net), and edit or time them while the song plays.
 - **Equalizer** with 10, 16 or 32 bands and 22 presets, bass boost, surround, volume boost and **AutoEq** headphone
   correction.
 - **Lossless and hi-res audio**: built-in decoders for Monkey's Audio (APE), WavPack and DSD (DSF / DFF), besides FLAC,

@@ -13,7 +13,16 @@ import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.runtime.LongState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.util.lerp
+import kotlinx.coroutines.delay
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import app.musicplayer.data.TagWriter
 import app.musicplayer.ui.theme.MonoFamily
@@ -156,7 +165,7 @@ fun NowPlayingScreen(onCollapse: () -> Unit) {
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
             // Artwork (312dp square on a 360dp-wide screen), shrinks while paused.
             Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 24.dp), contentAlignment = Alignment.Center) {
-                if (showLyrics && song != null) LyricsView(song, pos) { actions.navigate(Routes.lyrics(song.id)) }
+                if (showLyrics && song != null) LyricsView(song, pos, ps.isPlaying) { actions.navigate(Routes.lyrics(song.id)) }
                 else {
                     val scale by animateFloatAsState(if (ps.isPlaying) 1f else 0.846f, label = "artScale")
                     Box(
@@ -344,15 +353,16 @@ private fun rememberArtColor(song: Song?): Color? {
 }
 
 @Composable
-private fun LyricsView(song: Song, position: Long, onEdit: () -> Unit) {
+private fun LyricsView(song: Song, position: Long, playing: Boolean, onEdit: () -> Unit) {
     val app = App.instance
     val stored by app.db.dao().lyrics(song.id).collectAsState(initial = null)
     val ctx = LocalContext.current
     // first = loaded; second = lyrics from the file's tags or a sidecar .lrc
     val fileLyrics by produceState<Pair<Boolean, String?>>(false to null, song.id) {
-        value = true to (TagWriter.readLyrics(ctx, song) ?: withContext(Dispatchers.IO) { Lyrics.sidecar(song) })
+        val embedded = TagWriter.readLyrics(ctx, song)
+        value = true to withContext(Dispatchers.IO) { Lyrics.best(embedded, Lyrics.sidecar(song)) }
     }
-    val text = stored?.text?.takeIf { it.isNotBlank() } ?: fileLyrics.second
+    val text = remember(stored, fileLyrics) { Lyrics.choose(stored, fileLyrics.second) }
     if (text.isNullOrBlank()) {
         if (!fileLyrics.first) return
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -364,7 +374,16 @@ private fun LyricsView(song: Song, position: Long, onEdit: () -> Unit) {
     }
     val lyrics = remember(text) { Lyrics.parse(text) }
     val state = rememberLazyListState()
-    val current = if (lyrics.synced) lyrics.lines.indexOfLast { it.timeMs <= position + 200 } else -1
+    // Words need the position on every frame; for whole lines the player's four updates a second are enough
+    val live = remember { mutableLongStateOf(position) }
+    if (lyrics.wordSynced) LaunchedEffect(playing) {
+        while (true) {
+            live.longValue = app.player.livePosition()
+            if (playing) withFrameNanos {} else delay(200)
+        }
+    }
+    val liveLine by remember(lyrics) { derivedStateOf { lyrics.lineAt(live.longValue + 200) } }
+    val current = if (lyrics.wordSynced) liveLine else lyrics.lineAt(position + 200)
     val dragged by state.interactionSource.collectIsDraggedAsState()
     var lastDrag by remember { mutableLongStateOf(0L) }
     LaunchedEffect(dragged) { if (dragged) lastDrag = Long.MAX_VALUE else if (lastDrag != 0L) lastDrag = System.currentTimeMillis() }
@@ -401,21 +420,55 @@ private fun LyricsView(song: Song, position: Long, onEdit: () -> Unit) {
             contentPadding = PaddingValues(vertical = if (lyrics.synced) half else 48.dp),
         ) {
             itemsIndexed(lyrics.lines) { i, l ->
+                val style = MaterialTheme.typography.headlineSmall.copy(fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Bold, fontSize = 32.sp, lineHeight = 37.sp)
+                val tap = Modifier.fillMaxWidth().clickable(enabled = lyrics.synced, indication = null, interactionSource = null) { app.player.seekTo(l.timeMs) }
+                if (l.words.isNotEmpty()) { WordLine(l, i == current, live, style, tap.padding(horizontal = 8.dp, vertical = 25.dp)); return@itemsIndexed }
                 // The current line brightens slowly to full white; the others settle at 28%.
-                val target = if (!lyrics.synced || i == current) 1f else 0.28f
+                val target = if (!lyrics.synced || i == current) 1f else DIM
                 val alpha = remember { Animatable(target) }
                 LaunchedEffect(target) { withContext(FullMotion) { alpha.animateTo(target, tween(1600, easing = LinearOutSlowInEasing)) } }
                 Text(
                     l.text, textAlign = TextAlign.Center,
-                    style = MaterialTheme.typography.headlineSmall.copy(fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Bold, fontSize = 32.sp, lineHeight = 37.sp),
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.fillMaxWidth().graphicsLayer { this.alpha = alpha.value }
-                        .clickable(enabled = lyrics.synced, indication = null, interactionSource = null) { app.player.seekTo(l.timeMs) }
-                        .padding(horizontal = 8.dp, vertical = 25.dp),
+                    style = style, color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.graphicsLayer { this.alpha = alpha.value }.then(tap).padding(horizontal = 8.dp, vertical = 25.dp),
                 )
             }
         }
     }
+}
+
+/** How visible the lines around the current one are, and the words of the current one that are still to come. */
+private const val DIM = 0.28f
+private const val UPCOMING = 0.5f
+
+/** A line with a time per word: while it is the [current] one, each word brightens as it is sung. */
+@Composable
+private fun WordLine(line: LyricLine, current: Boolean, position: LongState, style: TextStyle, modifier: Modifier = Modifier) {
+    val focus = remember { Animatable(if (current) 1f else 0f) }
+    LaunchedEffect(current) {
+        withContext(FullMotion) { focus.animateTo(if (current) 1f else 0f, tween(if (current) 300 else 1600, easing = LinearOutSlowInEasing)) }
+    }
+    val color = MaterialTheme.colorScheme.onSurface
+    // The laid out text with the area of each word in it
+    var laidOut by remember { mutableStateOf<Pair<TextLayoutResult, List<Path>>?>(null) }
+    Text(
+        line.text, textAlign = TextAlign.Center, style = style,
+        onTextLayout = { layout ->
+            var at = 0
+            laidOut = layout to line.words.map { w -> layout.getPathForRange(at, at + w.text.length).also { at += w.text.length } }
+        },
+        modifier = modifier.drawWithContent {
+            val (layout, areas) = laidOut ?: return@drawWithContent
+            if (focus.value == 0f) { drawText(layout, color, alpha = DIM); return@drawWithContent }
+            val now = position.longValue
+            line.words.forEachIndexed { i, w ->
+                if (w.text.isEmpty()) return@forEachIndexed
+                val lasts = (line.words.getOrNull(i + 1)?.timeMs ?: Long.MAX_VALUE) - w.timeMs
+                val sung = ((now - w.timeMs).toFloat() / lasts.coerceIn(80, 350)).coerceIn(0f, 1f)
+                clipPath(areas[i]) { drawText(layout, color, alpha = lerp(DIM, lerp(UPCOMING, 1f, sung), focus.value)) }
+            }
+        },
+    )
 }
 
 /** Lyrics keep their glide and fade even when system animations are off, as in the original player. */

@@ -62,17 +62,24 @@ and drives the feature list below.
     last song starts with shuffle on (repeat one excepted), the others are shuffled again after it, so it never ends.
   - Sleep timer sheet: "PLAYBACK / Sleep timer", circular dial (minutes), "STOPS AT hh:mm",
     preset chips 5m 10m 15m 30m 45m 1h 1h 30m, "Finish current song" switch, Cancel / Start.
-  - Lyrics mode replaces art. It shows saved lyrics, else the file's embedded lyrics tag, else a sidecar .lrc;
-    with none, "No embedded lyrics found · Tap to edit".
+  - Lyrics mode replaces art. It shows saved lyrics, else the better kind (word-synced > line-synced > plain) of the file's
+    embedded lyrics tag and a sidecar .lrc, the tag on a tie; with none, "No embedded lyrics found · Tap to edit". The
+    file's lyrics replace saved ones only when they are a better kind than both those and what the file had when they were
+    saved (`LyricsEntity.fileKind`), so lyrics picked over better ones in the file stay.
     Synced view: Roboto bold 32sp / 37sp line height, centered; current line held at the vertical centre; other lines
     at 28% opacity; on each line change a ~1.6 s eased glide while the new line brightens and the old one dims;
     48dp top / 64dp bottom edge fades. Runs even with system animations off. Line times include the `[offset:]` tag.
+    Word-synced lines (enhanced LRC, `[mm:ss.xx]<mm:ss.xx>word <mm:ss.xx>word<mm:ss.xx>`, the last time being the end of
+    the line): the current line's words to come are at 50%, and each brightens as it is sung (80–350 ms). Spaces around
+    the times are accepted too. One file can mix them with lines that only have a line time.
 * **Edit lyrics** (clone's own design): no mini player; a dock with offset, seek bar, −3 s / play / +3 s and Stamp, which
   shrinks to one row above the keyboard. Two views of the same text: *Timing* (*Lines* while plain) and *Raw*.
   - Timing: a row per line, the playing one highlighted and kept a third of the way down; dragging the list stops that
     until **Follow** or Play. Tapping a row seeks to it and opens its tools: Now, −0.1 s / +0.1 s, edit, insert below,
     clear time, delete. Long-pressing a time sets it to now. Repeated timestamps become separate lines.
   - Stamp times the picked line, else the first without a time, and moves to the next line with words.
+  - Word times are only shown in Raw. They move with their line (Now, ±0.1 s, Stamp, Time) and go with Clear time. When a
+    line's text is edited, unchanged words keep their times, and so do changed ones if there are as many as before.
   - Offset: ±100 ms steps (hold to repeat), ±30 s, tap the value to type it. + shows lines later. Saved as the LRC
     `[offset:]` tag, whose sign is the opposite; line times never change, and times below zero are held at 00:00.
   - It controls the song being edited: if another one is loaded, Play adds the edited song after it and jumps there.

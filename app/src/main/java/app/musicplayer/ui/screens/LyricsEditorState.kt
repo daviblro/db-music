@@ -9,7 +9,9 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.lifecycle.ViewModel
 import app.musicplayer.ui.player.EditLine
+import app.musicplayer.ui.player.Lyrics
 import app.musicplayer.ui.player.LyricsDoc
+import app.musicplayer.ui.player.LyricsKind
 
 /** What is being edited in **Edit lyrics**. [raw] and [doc] are two views of the same lyrics and always change together. */
 class LyricsEditorState : ViewModel() {
@@ -33,6 +35,10 @@ class LyricsEditorState : ViewModel() {
         private set
     /** Lyrics in the audio file's own tag, once read. */
     var embedded by mutableStateOf<String?>(null)
+    /** Lyrics in a file next to the song, if any. */
+    var sidecar: String? = null
+    /** The kind of the best lyrics that come with the song's file. */
+    val fileKind: LyricsKind get() = LyricsKind.of(Lyrics.best(embedded, sidecar))
     /** Where playback starts when the edited song isn't the one loaded in the player. */
     var idlePosition by mutableLongStateOf(0L)
 
@@ -114,7 +120,7 @@ class LyricsEditorState : ViewModel() {
         selected = doc.lines.firstOrNull { it.text.isNotBlank() }?.id
     }
 
-    fun setTime(id: Long, positionMs: Long) = edit("stamp $id", doc.update(id) { it.copy(timeMs = doc.stampFor(positionMs)) })
+    fun setTime(id: Long, positionMs: Long) = edit("stamp $id", doc.update(id) { it.at(doc.stampFor(positionMs)) })
 
     /** Times the target line and moves on to the next one with words. */
     fun stamp(positionMs: Long) {
@@ -125,22 +131,26 @@ class LyricsEditorState : ViewModel() {
         if (selected == null) syncing = false
     }
 
-    fun nudge(id: Long, by: Long) = edit("nudge $id", doc.update(id) { l -> l.copy(timeMs = l.timeMs?.let { (it + by).coerceAtLeast(0) }) })
-    fun clearTime(id: Long) = edit("clear $id", doc.update(id) { it.copy(timeMs = null) })
-    fun setText(id: Long, text: String) = edit("text $id", doc.update(id) { it.copy(text = text.trim()) })
+    fun nudge(id: Long, by: Long) = edit("nudge $id", doc.update(id) { l -> l.at(l.timeMs?.let { (it + by).coerceAtLeast(0) }) })
+    fun clearTime(id: Long) = edit("clear $id", doc.update(id) { it.at(null) })
+    fun setText(id: Long, text: String) = edit("text $id", doc.update(id) { it.withText(text.trim()) })
     fun insertBelow(id: Long, text: String) = edit("insert $id ${doc.lines.size}", doc.insertAfter(id, text.trim()))
     fun delete(line: EditLine) { edit("delete ${line.id}", doc.copy(lines = doc.lines - line)); deselect() }
     fun setOffset(ms: Long) = edit("offset", doc.copy(offsetMs = ms.coerceIn(-MAX_OFFSET, MAX_OFFSET)))
 
-    /** Puts the time at the start of the line the cursor is on, replacing the one it has. */
+    /** Puts the time at the start of the line the cursor is on, replacing the one it has. Word times move along. */
     fun insertTime(positionMs: Long) {
         val at = raw.selection.start
         val start = text.lastIndexOf('\n', at - 1) + 1
         val end = text.indexOf('\n', start).let { if (it < 0) text.length else it }
-        val old = LyricsDoc.leadingTags.find(text.substring(start, end))?.value?.length ?: 0
-        val tag = LyricsDoc.formatTag(doc.stampFor(positionMs)) + " "
-        val cursor = (at - old).coerceAtLeast(start) + tag.length
-        type(TextFieldValue(text.replaceRange(start, start + old, tag), TextRange(cursor)))
+        val tags = LyricsDoc.leadingTags.find(text.substring(start, end))?.value.orEmpty()
+        val body = text.substring(start + tags.length, end)
+        val time = doc.stampFor(positionMs)
+        val firstWord = LyricsDoc.wordTag.find(body)?.let(LyricsDoc::millis)
+        val tag = LyricsDoc.formatTag(time) + if (firstWord == null) " " else ""
+        val was = LyricsDoc.timeTag.find(tags)?.let(LyricsDoc::millis) ?: firstWord ?: time
+        val new = text.replaceRange(start, end, tag + LyricsDoc.shiftWords(body, time - was))
+        type(TextFieldValue(new, TextRange(((at - tags.length).coerceAtLeast(start) + tag.length).coerceAtMost(new.length))))
     }
 
     companion object { const val MAX_OFFSET = 30_000L }
