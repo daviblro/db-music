@@ -54,7 +54,7 @@ jobs:
           fi
 
       # The section of this version in CHANGELOG.md, checked against the rules in AGENTS.md (Changelog), plus the
-      # footer. Shown on the release page and in the app's "What's new" dialog (the app leaves out the footer).
+      # footer. Shown on the release page and in the app's update pop-up (the app leaves out the footer).
       - name: Release notes from CHANGELOG.md
         run: python3 scripts/release_notes.py CHANGELOG.md "$GITHUB_REF_NAME" notes.md
 

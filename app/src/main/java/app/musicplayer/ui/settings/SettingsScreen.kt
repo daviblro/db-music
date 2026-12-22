@@ -29,6 +29,8 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.DragHandle
 import app.musicplayer.ui.player.NowPlayingBackground
+import app.musicplayer.update.ChangelogSheet
+import app.musicplayer.update.PROJECT_URL
 import app.musicplayer.update.UpdateDialog
 import app.musicplayer.update.UpdateState
 import app.musicplayer.update.Updater
@@ -780,8 +782,10 @@ fun AboutScreen() {
     var licenses by remember { mutableStateOf(false) }
     if (showUpdate) UpdateDialog(update) { Updater.dismiss(); showUpdate = false }
     if (licenses) LicensesDialog { licenses = false }
+    var changelog by remember { mutableStateOf(false) }
+    if (changelog) ChangelogSheet(onOpen = actions::navigate) { changelog = false }
     fun open(url: String) = runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
-    val repo = "https://github.com/daviblro/dl-music"
+    val repo = PROJECT_URL
     val outline = MaterialTheme.colorScheme.outlineVariant
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 27.dp)) {
         item {
@@ -829,7 +833,7 @@ fun AboutScreen() {
         }
         item {
             AboutCard("Support") {
-                AboutRow(Icons.Outlined.History, "Changelog") { open("$repo/blob/main/CHANGELOG.md") }
+                AboutRow(Icons.Outlined.History, "Changelog") { changelog = true }
                 AboutRow(Icons.Outlined.Info, "Provide feedback") { open("$repo/issues") }
                 AboutRow(Icons.Outlined.Assignment, "Open source licences") { licenses = true }
                 AboutRow(Icons.Outlined.Settings, "App info") {

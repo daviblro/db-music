@@ -98,9 +98,9 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import app.musicplayer.update.ChangelogSheet
 import app.musicplayer.update.UpdateDialog
 import app.musicplayer.update.Updater
-import app.musicplayer.update.WhatsNewDialog
 import app.musicplayer.data.Song
 import app.musicplayer.data.Insights
 import app.musicplayer.App
@@ -190,7 +190,7 @@ fun AppRoot(openPlayerRequest: Int, externalUri: Uri?, shortcut: Pair<String, Lo
     }
     LaunchedEffect(actions.drawerRequest) { if (actions.drawerRequest > 0) drawer.open() }
 
-    // Updates: "What's new" once after an update, then the automatic check
+    // Updates: the changelog once after an update, then the automatic check
     val ctx0 = androidx.compose.ui.platform.LocalContext.current
     var whatsNew by remember { mutableStateOf(Updater.takeWhatsNew(ctx0)) }
     var offerUpdate by remember { mutableStateOf(false) }
@@ -203,7 +203,7 @@ fun AppRoot(openPlayerRequest: Int, externalUri: Uri?, shortcut: Pair<String, Lo
         lifecycle.addObserver(obs)
         onDispose { lifecycle.removeObserver(obs) }
     }
-    whatsNew?.let { (v, notes) -> WhatsNewDialog(v, notes) { whatsNew = null } }
+    whatsNew?.let { ChangelogSheet(it, onOpen = actions::navigate) { whatsNew = null } }
     if (offerUpdate && whatsNew == null) UpdateDialog(updateState) { Updater.dismiss(); offerUpdate = false }
 
     CompositionLocalProvider(LocalActions provides actions) {

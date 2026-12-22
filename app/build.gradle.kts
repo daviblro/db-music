@@ -79,6 +79,29 @@ base.archivesName = "${providers.gradleProperty("appDisplayName").get()}-$appVer
 
 ksp { arg("room.generateKotlin", "true") }
 
+// CHANGELOG.md goes into the app as an asset, for Settings › About › Changelog
+abstract class BundleChangelog : DefaultTask() {
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val changelog: RegularFileProperty
+
+    @get:OutputDirectory
+    abstract val assets: DirectoryProperty
+
+    @TaskAction
+    fun bundle() {
+        changelog.get().asFile.copyTo(assets.file("changelog.md").get().asFile, overwrite = true)
+    }
+}
+androidComponents {
+    onVariants { variant ->
+        val bundle = tasks.register<BundleChangelog>("bundle${variant.name.replaceFirstChar(Char::uppercase)}Changelog") {
+            changelog = rootProject.layout.projectDirectory.file("CHANGELOG.md")
+        }
+        variant.sources.assets?.addGeneratedSourceDirectory(bundle, BundleChangelog::assets)
+    }
+}
+
 dependencies {
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)

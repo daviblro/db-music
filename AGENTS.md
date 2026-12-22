@@ -16,7 +16,7 @@ Behaviour reference: `docs/REA-SPEC.md`. Build and release steps: `docs/developm
   **Do these steps only on explicit instruction.**
 - Commit messages: imperative summary line, optional body. Keep unrelated changes in separate commits.
 - **Changelog:** a commit with a user-visible change adds its entry under `## Unreleased` in `CHANGELOG.md` in the
-  same commit. The file is the public release notes (release page and the app's *What's new* dialog), so:
+  same commit. The file is the public release notes (release page, the app's changelog and its update pop-up), so:
   - Only what a user of the app notices. No CI, workflow, docs-only, refactor, test or dependency entries unless
     users see the effect. "Nothing visible" releases say `No user-facing changes.`
   - Categories are `### Added`, `### Changed`, `### Deprecated`, `### Removed`, `### Fixed`, `### Security`, each
@@ -27,6 +27,8 @@ Behaviour reference: `docs/REA-SPEC.md`. Build and release steps: `docs/developm
     existing Unreleased entries instead of stacking a new one for the same feature.
   - Name where it is in the app in bold (**Settings › Audio**, **Now playing › Queue**) and say what the user gets,
     in plain words; no file names, function names or internal terms. Keep each entry to one to three sentences.
+    A bold name that is exactly a screen in `PLACES` (`update/ChangelogUi.kt`, e.g. **Settings › Audio**) becomes a link
+    in the app.
   - Released sections are history: do not rewrite them except to fix a factual error.
 - When behaviour changes, update `docs/REA-SPEC.md` / `docs/development.md` in the same commit. Keep `README.md` a
   short front page.

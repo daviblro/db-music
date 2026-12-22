@@ -26,7 +26,11 @@ import java.util.concurrent.TimeUnit
 /** A published release that is newer than the running app. */
 data class Release(
     val version: String,
+    /** The changelog section as text, kept for the first start of the new version. */
     val notes: String,
+    val changes: ReleaseNotes,
+    /** The releases between the running version and this one, newest first. */
+    val skipped: List<ReleaseNotes>,
     val apkUrl: String,
     val apkName: String,
     val apkSize: Long,
@@ -69,7 +73,7 @@ object Updater {
     fun setAutoCheck(ctx: Context, on: Boolean) = prefs(ctx).edit { putBoolean("auto", on) }
     fun includePrereleases(ctx: Context) = prefs(ctx).getBoolean("beta", BuildConfig.VERSION_NAME.contains('-'))
     fun setIncludePrereleases(ctx: Context, on: Boolean) = prefs(ctx).edit { putBoolean("beta", on) }
-    fun skip(ctx: Context, version: String) { prefs(ctx).edit { putString("skipped", version) }; _state.value = UpdateState.Idle }
+    fun skip(ctx: Context, version: String) = prefs(ctx).edit { putString("skipped", version) }
 
     /** Each time the app comes to the foreground: checks at most once an hour; offers the release unless the user skipped it. */
     fun checkOnStart(ctx: Context, onFound: (Release) -> Unit) {
@@ -131,13 +135,13 @@ object Updater {
     }
 
     /** The notes of the version now running, once, right after it was installed by the updater. */
-    fun takeWhatsNew(ctx: Context): Pair<String, String>? {
+    fun takeWhatsNew(ctx: Context): String? {
         val p = prefs(ctx)
         val v = p.getString("pending_version", null) ?: return null
         if (v != BuildConfig.VERSION_NAME) return null
         val notes = p.getString("pending_notes", null).orEmpty()
         p.edit { remove("pending_version"); remove("pending_notes") }
-        return v to notes
+        return notes
     }
 
     // ---- GitHub -------------------------------------------------------------------------------
@@ -148,6 +152,7 @@ object Updater {
         val releases = JSONArray(body)
         var best: Release? = null
         var bestVersion: SemVer? = null
+        val newer = mutableListOf<Pair<SemVer, ReleaseNotes>>()
         val current = SemVer.parse(BuildConfig.VERSION_NAME)
         for (i in 0 until releases.length()) {
             val r = releases.getJSONObject(i)
@@ -156,6 +161,9 @@ object Updater {
             if (pre && !includePre) continue
             val v = SemVer.parse(r.optString("tag_name").removePrefix("v")) ?: continue
             if (current != null && v <= current) continue
+            val notes = notesText(r.optString("body"))
+            val changes = Changelog.section(v.toString(), Changelog.date(r.optString("published_at")), notes)
+            newer += v to changes
             if (bestVersion != null && v <= bestVersion) continue
             val assets = r.optJSONArray("assets") ?: continue
             var apk: Pair<String, Pair<String, Long>>? = null
@@ -169,7 +177,9 @@ object Updater {
             apk ?: continue
             best = Release(
                 version = v.toString(),
-                notes = notesText(r.optString("body")),
+                notes = notes,
+                changes = changes,
+                skipped = emptyList(),
                 apkUrl = apk.second.first,
                 apkName = apk.first,
                 apkSize = apk.second.second,
@@ -179,7 +189,8 @@ object Updater {
             )
             bestVersion = v
         }
-        return best
+        val found = bestVersion ?: return null
+        return best?.copy(skipped = newer.filter { it.first < found }.sortedByDescending { it.first }.map { it.second })
     }
 
     private fun checksumFor(sumsUrl: String, file: String): String? =

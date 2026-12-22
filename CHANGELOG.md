@@ -1,7 +1,7 @@
 # Changelog
 
 What changed in each release, for the people using the app. The release workflow publishes the section of the
-version being released as its release notes (on the release page and in the app's *What's new* dialog), and refuses
+version being released as its release notes (on the release page and in the app's changelog), and refuses
 to release a version that has no section here.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
@@ -9,6 +9,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); ver
 (*Changelog*).
 
 ## Unreleased
+
+### Changed
+
+- **Settings › About › Changelog** opens inside the app instead of on GitHub, and works offline. It shows the
+  installed version with its highlights and every earlier release on a timeline, and tapping a highlighted screen
+  name in it opens that screen.
+- The pop-up for a new version has the same layout and also lists any versions in between. The download, its
+  progress and any error now stay in that pop-up.
+- After an update, the app shows the full changelog instead of a short text.
 
 ## [0.1.11] - 2026-12-22
 

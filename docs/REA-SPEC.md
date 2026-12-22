@@ -143,6 +143,10 @@ Measurements were taken from UI-automator dumps of both apps on the same emulato
 * Visual identity is this app's own (DLMusic): icons, widget artwork, launcher icon and font
   (Google Sans instead of the proprietary Product Sans) are not copied from Oto.
 * Compared screen by screen with Oto premium. AutoEq's Bass+, Treble+ and V-shape targets are this app's own
-  shelf filters, since Oto's target curves are not published; the What's new dialog shows this app's changelog.
+  shelf filters, since Oto's target curves are not published.
+* **Settings › About › Changelog** follows Oto's sheet: version card with counts, tagged highlights, *Show all*, and
+  *Earlier releases* on a timeline (filled dot: stable, ring: pre-release). Oto picks its highlights by hand; here
+  they are the first six entries with every category represented. The card says *Installed* instead of *Latest*. The
+  update pop-up uses the same card, with any versions in between below it.
 * Cast was verified up to device discovery on the emulator (no Cast device was available on
   that network); streaming to a real speaker or TV has not been tested.

@@ -3,151 +3,145 @@ package app.musicplayer.update
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.ModalBottomSheetProperties
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import app.musicplayer.BuildConfig
+import kotlinx.coroutines.launch
 
-/** Dialog for an update: offer → download progress → install / permission / error. */
+/** An update from offer to install, in one sheet; the results of a check that found none are small dialogs. */
 @Composable
 fun UpdateDialog(state: UpdateState, onClose: () -> Unit) {
-    val ctx = LocalContext.current
-    when (state) {
-        is UpdateState.Available -> {
-            val r = state.release
-            AlertDialog(
-                onDismissRequest = onClose,
-                title = { Text("Version ${r.version} is available") },
-                text = {
-                    Column {
-                        Text(
-                            "You have ${BuildConfig.VERSION_NAME}." + (if (r.apkSize > 0) " Download size ${"%.1f".format(r.apkSize / 1_048_576f)} MB." else "") +
-                                (if (r.prerelease) " This is a pre-release." else ""),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        if (r.notes.isNotBlank()) {
-                            Spacer(Modifier.height(12.dp))
-                            ReleaseNotes(r.notes, Modifier.heightIn(max = 320.dp))
-                        }
-                    }
-                },
-                confirmButton = { TextButton(onClick = { Updater.install(ctx, r) }) { Text("Update") } },
-                dismissButton = {
-                    Column {
-                        TextButton(onClick = { Updater.skip(ctx, r.version); onClose() }) { Text("Skip this version") }
-                        TextButton(onClick = onClose) { Text("Later") }
-                    }
-                },
-            )
-        }
-        is UpdateState.Downloading -> AlertDialog(
-            onDismissRequest = {},
-            title = { Text("Downloading ${state.release.version}") },
-            text = {
-                Column {
-                    LinearProgressIndicator(progress = { state.progress }, modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp))
-                    Text("${(state.progress * 100).toInt()}%", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            },
-            confirmButton = {},
-            dismissButton = { TextButton(onClick = Updater::cancelDownload) { Text("Cancel") } },
-        )
-        is UpdateState.Installing -> AlertDialog(
-            onDismissRequest = {},
-            title = { Text("Installing ${state.release.version}") },
-            text = { Text("The app restarts when the update is installed.") },
-            confirmButton = {},
-        )
-        is UpdateState.NeedsPermission -> {
-            // Back from Android's settings with the permission granted: carry on with the install
-            LifecycleResumeEffect(state) {
-                if (ctx.packageManager.canRequestPackageInstalls()) Updater.install(ctx, state.release)
-                onPauseOrDispose {}
-            }
-            AlertDialog(
-            onDismissRequest = onClose,
-            title = { Text("Allow updates") },
-            text = { Text("To install updates, Android needs your permission once: turn on \"Allow from this source\" for this app, then come back and tap Install.") },
-            confirmButton = {
-                TextButton(onClick = {
-                    if (ctx.packageManager.canRequestPackageInstalls()) Updater.install(ctx, state.release)
-                    else ctx.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${ctx.packageName}")))
-                }) { Text(if (ctx.packageManager.canRequestPackageInstalls()) "Install" else "Open settings") }
-            },
-            dismissButton = { TextButton(onClick = onClose) { Text("Cancel") } },
-            )
-        }
-        is UpdateState.Failed -> AlertDialog(
-            onDismissRequest = onClose,
-            title = { Text("Update failed") },
-            text = { Text(state.message) },
-            confirmButton = {
-                if (state.release != null) TextButton(onClick = { Updater.install(ctx, state.release) }) { Text("Try again") }
-                else TextButton(onClick = onClose) { Text("OK") }
-            },
-            dismissButton = { if (state.release != null) TextButton(onClick = onClose) { Text("Close") } },
-        )
-        UpdateState.UpToDate -> AlertDialog(
-            onDismissRequest = onClose,
-            title = { Text("You're up to date") },
-            text = { Text("${BuildConfig.VERSION_NAME} is the newest version.") },
-            confirmButton = { TextButton(onClick = onClose) { Text("OK") } },
-        )
-        UpdateState.Idle, UpdateState.Checking -> Unit
+    val release = when (state) {
+        is UpdateState.Available -> state.release
+        is UpdateState.Downloading -> state.release
+        is UpdateState.NeedsPermission -> state.release
+        is UpdateState.Installing -> state.release
+        is UpdateState.Failed -> state.release
+        else -> null
     }
-}
-
-@Composable
-fun WhatsNewDialog(version: String, notes: String, onClose: () -> Unit) {
-    AlertDialog(
+    // One call for every step, so the sheet stays open while the update moves on
+    if (release != null) UpdateSheet(release, state, onClose)
+    else if (state is UpdateState.Failed) AlertDialog(
         onDismissRequest = onClose,
-        title = { Text("What's new in $version") },
-        text = { if (notes.isBlank()) Text("Updated to $version.") else ReleaseNotes(notes, Modifier.heightIn(max = 420.dp)) },
+        title = { Text("Update failed") },
+        text = { Text(state.message) },
+        confirmButton = { TextButton(onClick = onClose) { Text("OK") } },
+    )
+    else if (state is UpdateState.UpToDate) AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("You're up to date") },
+        text = { Text("${BuildConfig.VERSION_NAME} is the newest version.") },
         confirmButton = { TextButton(onClick = onClose) { Text("OK") } },
     )
 }
 
-/** Renders the changelog section: "### Category" headings, "- " entries (with wrapped lines) and **bold**. */
+/** What the update brings, in the changelog's layout, above buttons that turn into the download's progress. */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ReleaseNotes(markdown: String, modifier: Modifier = Modifier) {
-    val blocks = mutableListOf<Pair<Boolean, String>>() // heading?, text
-    for (line in markdown.lines()) {
-        when {
-            line.startsWith("### ") -> blocks += true to line.removePrefix("### ").trim()
-            line.startsWith("- ") -> blocks += false to line.removePrefix("- ").trim()
-            line.startsWith("  ") && blocks.isNotEmpty() && !blocks.last().first -> blocks[blocks.lastIndex] = false to blocks.last().second + " " + line.trim()
-            line.isNotBlank() -> blocks += false to line.trim()
+private fun UpdateSheet(release: Release, state: UpdateState, onClose: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val busy = state is UpdateState.Downloading || state is UpdateState.Installing
+    val close: () -> Unit = { scope.launch { sheet.hide() }.invokeOnCompletion { onClose() } }
+    ModalBottomSheet(
+        onDismissRequest = onClose,
+        sheetState = sheet,
+        sheetGesturesEnabled = !busy,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        properties = ModalBottomSheetProperties(shouldDismissOnBackPress = !busy, shouldDismissOnClickOutside = !busy),
+    ) {
+        LazyColumn(Modifier.weight(1f, fill = false), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp)) {
+            item { SheetTitle("New version", "Update available") }
+            item {
+                val size = if (release.apkSize > 0) " · ${"%.1f".format(release.apkSize / 1_048_576f)} MB download" else ""
+                VersionCard(release.changes, "Latest", "You have v${BuildConfig.VERSION_NAME}$size")
+            }
+            timeline("Also in this update", release.skipped, null)
         }
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+        Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 12.dp)) { UpdateActions(release, state, close) }
     }
-    Column(modifier.verticalScroll(rememberScrollState())) {
-        blocks.forEach { (heading, text) ->
-            if (heading) Text(text, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 8.dp, bottom = 4.dp))
-            else Text(buildAnnotatedString { append("•  "); append(bold(text)) }, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(bottom = 6.dp))
+}
+
+@Composable
+private fun UpdateActions(release: Release, state: UpdateState, close: () -> Unit) {
+    val ctx = LocalContext.current
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    when (state) {
+        is UpdateState.Downloading -> {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("Downloading…", style = MaterialTheme.typography.titleSmall)
+                Text("${(state.progress * 100).toInt()}%", style = MaterialTheme.typography.titleSmall, color = muted)
+            }
+            LinearProgressIndicator(progress = { state.progress }, modifier = Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 4.dp))
+            TextButton(onClick = Updater::cancelDownload, modifier = Modifier.fillMaxWidth()) { Text("Cancel") }
+        }
+        is UpdateState.Installing -> {
+            Text("Installing…", style = MaterialTheme.typography.titleSmall)
+            LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 12.dp))
+            Text("The app closes when the update is installed.", style = MaterialTheme.typography.bodyMedium, color = muted)
+        }
+        is UpdateState.NeedsPermission -> {
+            // Back from Android's settings with the permission granted: carry on with the install
+            LifecycleResumeEffect(release) {
+                if (ctx.packageManager.canRequestPackageInstalls()) Updater.install(ctx, release)
+                onPauseOrDispose {}
+            }
+            ActionText("Allow updates", "Android needs your permission once: turn on \"Allow from this source\" for this app, then come back.")
+            PrimaryAction("Open settings") {
+                ctx.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${ctx.packageName}")))
+            }
+            TextButton(onClick = close, modifier = Modifier.fillMaxWidth()) { Text("Cancel") }
+        }
+        is UpdateState.Failed -> {
+            ActionText("Update failed", state.message, error = true)
+            PrimaryAction("Try again") { Updater.install(ctx, release) }
+            TextButton(onClick = close, modifier = Modifier.fillMaxWidth()) { Text("Close") }
+        }
+        else -> {
+            PrimaryAction("Update") { Updater.install(ctx, release) }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(onClick = { Updater.skip(ctx, release.version); close() }, modifier = Modifier.weight(1f)) { Text("Skip this version") }
+                TextButton(onClick = close, modifier = Modifier.weight(1f)) { Text("Later") }
+            }
         }
     }
 }
 
-private fun bold(text: String): AnnotatedString = buildAnnotatedString {
-    val parts = text.split("**")
-    parts.forEachIndexed { i, p -> if (i % 2 == 1) withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append(p) } else append(p) }
+@Composable
+private fun PrimaryAction(label: String, onClick: () -> Unit) =
+    Button(onClick = onClick, modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp).heightIn(min = 52.dp)) { Text(label, style = MaterialTheme.typography.titleMedium) }
+
+@Composable
+private fun ActionText(title: String, text: String, error: Boolean = false) {
+    Column(Modifier.padding(bottom = 14.dp).semantics { liveRegion = LiveRegionMode.Polite }) {
+        Text(title, style = MaterialTheme.typography.titleMedium, color = if (error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
+        Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 2.dp))
+    }
 }
