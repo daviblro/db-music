@@ -8,12 +8,12 @@ import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 private val Context.dataStore by preferencesDataStore("settings")
@@ -211,8 +211,18 @@ class SettingsStore(private val context: Context, scope: CoroutineScope) {
         val extraFolders = stringPreferencesKey("extra_folders")
     }
 
-    val state: StateFlow<AppSettings> = context.dataStore.data.map { p -> read(p) }
-        .stateIn(scope, SharingStarted.Eagerly, AppSettings())
+    private val _state = MutableStateFlow(AppSettings())
+    private val loaded = CompletableDeferred<Unit>()
+
+    /** The current settings. Holds the defaults until the stored ones are read; see [awaitLoaded]. */
+    val state: StateFlow<AppSettings> = _state.asStateFlow()
+
+    init {
+        scope.launch { context.dataStore.data.collect { p -> _state.value = read(p); loaded.complete(Unit) } }
+    }
+
+    /** The stored settings, waiting for them right after the app starts. */
+    suspend fun awaitLoaded(): AppSettings { loaded.await(); return state.value }
 
     private fun read(p: Preferences): AppSettings {
         val d = AppSettings()

@@ -16,6 +16,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); ver
   **Settings › About** and in the names of new backup files. It installs as a normal update: your library data,
   playlists and settings stay, and backups made under the old names, or by Oto Music, can still be restored.
 
+### Fixed
+
+- **Settings › Backup & restore**: automatic backups are now made when you open the app and one is due. Before, they
+  were almost never made.
+
 ## [0.1.12] - 2026-12-22
 
 ### Changed

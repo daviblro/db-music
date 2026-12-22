@@ -9,7 +9,10 @@ import app.musicplayer.data.db.FavoriteEntity
 import app.musicplayer.data.db.LyricsEntity
 import app.musicplayer.data.db.PlayEvent
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -29,7 +32,7 @@ object BackupManager {
         runCatching {
             val app = App.instance
             val dao = app.db.dao()
-            val lib = app.repository.library.value
+            val lib = app.repository.library.first { it.loaded }
             val pathOf = { id: Long -> lib.byId[id]?.path }
             val root = JSONObject().put("version", 1).put("created", System.currentTimeMillis())
             root.put("playlists", JSONArray().apply {
@@ -54,6 +57,7 @@ object BackupManager {
             val app = App.instance
             val dao = app.db.dao()
             val bytes = ctx.contentResolver.openInputStream(source)!!.use { it.readBytes() }
+            val library = app.repository.library.first { it.loaded }
             if (OtoBackup.isOtoBackup(bytes)) {
                 val n = OtoBackup.restore(ctx, bytes, parts)
                 if (n == 0) error("Nothing in this backup matches your library")
@@ -61,7 +65,7 @@ object BackupManager {
             }
             val text = bytes.decodeToString()
             val root = runCatching { JSONObject(text) }.getOrNull()?.takeIf { it.has("version") } ?: error("That file isn't a valid backup")
-            val byPath = app.repository.library.value.songs.associateBy { it.path }
+            val byPath = library.songs.associateBy { it.path }
             var count = 0
             if (Part.PLAYLISTS in parts) {
                 root.optJSONArray("playlists")?.let { arr ->
@@ -99,15 +103,27 @@ object BackupManager {
         return create(ctx, file.uri)
     }
 
-    /** Called on app start: runs an automatic backup when one is due. */
+    private val autoBackupLock = Mutex()
+
+    /**
+     * Called on app start: runs an automatic backup when one is due. Waits for the stored settings and for songs in
+     * the library (without them the backup would have empty playlists), so it does nothing until music can be read.
+     */
     suspend fun runIfDue(ctx: Context) {
-        val s = App.instance.settings.state.value
-        if (!s.autoBackup) return
-        val prefs = ctx.getSharedPreferences("backup", Context.MODE_PRIVATE)
-        val folder = prefs.getString("folder", null)?.let(Uri::parse) ?: return
-        val interval = when (s.backupFrequency) { 1 -> 7L; 2 -> 30L; else -> 1L } * 86_400_000L
-        if (System.currentTimeMillis() - prefs.getLong("last", 0) < interval) return
-        if (createInFolder(ctx, folder).isSuccess) prefs.edit().putLong("last", System.currentTimeMillis()).apply()
+        autoBackupLock.withLock {
+            val app = App.instance
+            val s = app.settings.awaitLoaded()
+            if (!s.autoBackup) return
+            val prefs = ctx.getSharedPreferences("backup", Context.MODE_PRIVATE)
+            val folder = prefs.getString("folder", null)?.let(Uri::parse) ?: return
+            val interval = when (s.backupFrequency) { 1 -> 7L; 2 -> 30L; else -> 1L } * 86_400_000L
+            if (System.currentTimeMillis() - prefs.getLong("last", 0) < interval) return
+            app.repository.library.first { it.loaded && it.songs.isNotEmpty() }
+            // Not stopped halfway when the activity goes away (e.g. the screen rotates), or the next one would write it again
+            withContext(NonCancellable) {
+                if (createInFolder(ctx, folder).isSuccess) prefs.edit().putLong("last", System.currentTimeMillis()).apply()
+            }
+        }
     }
 
     @Suppress("unused")
