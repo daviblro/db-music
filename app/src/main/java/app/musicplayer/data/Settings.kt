@@ -76,6 +76,8 @@ data class AppSettings(
     val artistAlbumSort: SortOrder = SortOrder(SortKey.YEAR, false),
     val playlistSort: SortOrder = SortOrder(),
     val playlistsGrid: Boolean = true,
+    /** Columns of the Playlists grid (2-5). */
+    val playlistColumns: Int = 2,
     val artistSort: SortOrder = SortOrder(),
     val albumsGrid: Boolean = true,
     val artistsGrid: Boolean = true,
@@ -111,6 +113,8 @@ data class AppSettings(
     val replayGainPreampUntagged: Float = 0f,
     val autoPlay: Boolean = false,
     val keepShuffle: Boolean = false,
+    /** Saving in the lyrics editor also writes the lyrics into the audio file. */
+    val embedLyrics: Boolean = false,
     val duckOnFocusLoss: Boolean = true,
     val eqEnabled: Boolean = false,
     val eqBands: String = "",
@@ -154,6 +158,7 @@ class SettingsStore(private val context: Context, scope: CoroutineScope) {
         val artistAlbumSort = stringPreferencesKey("artist_album_sort")
         val playlistSort = stringPreferencesKey("playlist_sort")
         val playlistsGrid = booleanPreferencesKey("playlists_grid")
+        val playlistColumns = intPreferencesKey("playlist_columns")
         val artistSort = stringPreferencesKey("artist_sort")
         val albumsGrid = booleanPreferencesKey("albums_grid")
         val artistsGrid = booleanPreferencesKey("artists_grid")
@@ -185,6 +190,7 @@ class SettingsStore(private val context: Context, scope: CoroutineScope) {
         val rgPreUntagged = floatPreferencesKey("rg_preamp_untagged")
         val autoPlay = booleanPreferencesKey("auto_play")
         val keepShuffle = booleanPreferencesKey("keep_shuffle")
+        val embedLyrics = booleanPreferencesKey("embed_lyrics")
         val duck = booleanPreferencesKey("duck")
         val eqOn = booleanPreferencesKey("eq_on")
         val eqBands = stringPreferencesKey("eq_bands")
@@ -229,6 +235,7 @@ class SettingsStore(private val context: Context, scope: CoroutineScope) {
             artistAlbumSort = p[K.artistAlbumSort]?.let(SortOrder::decode) ?: d.artistAlbumSort,
             playlistSort = SortOrder.decode(p[K.playlistSort]),
             playlistsGrid = p[K.playlistsGrid] ?: d.playlistsGrid,
+            playlistColumns = (p[K.playlistColumns] ?: d.playlistColumns).coerceIn(2, 5),
             artistSort = SortOrder.decode(p[K.artistSort]),
             albumsGrid = p[K.albumsGrid] ?: d.albumsGrid,
             artistsGrid = p[K.artistsGrid] ?: d.artistsGrid,
@@ -260,6 +267,7 @@ class SettingsStore(private val context: Context, scope: CoroutineScope) {
             replayGainPreampUntagged = p[K.rgPreUntagged] ?: d.replayGainPreampUntagged,
             autoPlay = p[K.autoPlay] ?: d.autoPlay,
             keepShuffle = p[K.keepShuffle] ?: d.keepShuffle,
+            embedLyrics = p[K.embedLyrics] ?: d.embedLyrics,
             duckOnFocusLoss = p[K.duck] ?: d.duckOnFocusLoss,
             eqEnabled = p[K.eqOn] ?: d.eqEnabled,
             eqBands = p[K.eqBands] ?: d.eqBands,
@@ -305,6 +313,7 @@ class SettingsStore(private val context: Context, scope: CoroutineScope) {
     fun setArtistAlbumSort(v: SortOrder) = set(K.artistAlbumSort, v.encode())
     fun setPlaylistSort(v: SortOrder) = set(K.playlistSort, v.encode())
     fun setPlaylistsGrid(v: Boolean) = set(K.playlistsGrid, v)
+    fun setPlaylistColumns(v: Int) = set(K.playlistColumns, v.coerceIn(2, 5))
     fun setArtistSort(v: SortOrder) = set(K.artistSort, v.encode())
     fun setAlbumsGrid(v: Boolean) = set(K.albumsGrid, v)
     fun setArtistsGrid(v: Boolean) = set(K.artistsGrid, v)
@@ -336,6 +345,7 @@ class SettingsStore(private val context: Context, scope: CoroutineScope) {
     fun setReplayGainPreampUntagged(v: Float) = set(K.rgPreUntagged, v)
     fun setAutoPlay(v: Boolean) = set(K.autoPlay, v)
     fun setKeepShuffle(v: Boolean) = set(K.keepShuffle, v)
+    fun setEmbedLyrics(v: Boolean) = set(K.embedLyrics, v)
     fun setDuck(v: Boolean) = set(K.duck, v)
     fun setEqEnabled(v: Boolean) = set(K.eqOn, v)
     fun setEqBands(v: List<Int>) = set(K.eqBands, v.joinToString(","))

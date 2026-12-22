@@ -42,7 +42,7 @@ object ArtistImages {
     private fun get(url: String): String? = runCatching {
         val c = URL(url).openConnection() as HttpURLConnection
         c.connectTimeout = 8000; c.readTimeout = 8000
-        c.setRequestProperty("User-Agent", "MusicPlayer/0.1 (Android)")
+        c.setRequestProperty("User-Agent", "DLMusic/${app.musicplayer.BuildConfig.VERSION_NAME} (Android)")
         c.inputStream.bufferedReader().use { it.readText() }.also { c.disconnect() }
     }.getOrNull()
 

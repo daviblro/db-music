@@ -1,48 +1,86 @@
-# Music player (working title)
+<p align="center">
+  <img src="docs/branding/icon.png" width="96" alt="DLMusic icon">
+</p>
 
-A local music player for Android, written from scratch in Kotlin and Jetpack Compose. Its screens,
-flows and feature set follow Oto Music 5.1.8, studied from the shipped APK and on a running device;
-see [docs/REA-SPEC.md](docs/REA-SPEC.md). No code, images or branding from that app are included.
+<h1 align="center">DLMusic: an offline music player for Android</h1>
+
+<p align="center">
+  Free local music player for the songs on your phone (MP3, FLAC, APE, WavPack, DSD and more),
+  with synced lyrics, a 32-band equalizer, a tag editor, gapless playback and Android Auto.
+</p>
+
+<p align="center">
+  <a href="https://github.com/daviblro/dl-music/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/daviblro/dl-music?label=download"></a>
+  <a href="https://github.com/daviblro/dl-music/releases"><img alt="Downloads" src="https://img.shields.io/github/downloads/daviblro/dl-music/total"></a>
+  <a href="https://github.com/daviblro/dl-music/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/daviblro/dl-music/actions/workflows/ci.yml/badge.svg?branch=main"></a>
+  <img alt="Platform: Android 9 and later" src="https://img.shields.io/badge/platform-Android%209%2B-3DDC84">
+</p>
+
+## Download
+
+**[Download the latest DLMusic APK for Android](https://github.com/daviblro/dl-music/releases/latest)**
+
+Open the `.apk` file on your phone and allow your browser or file manager to install apps when Android asks.
+`SHA256SUMS.txt` in each release lists the checksums. After that, DLMusic updates itself from this repository
+(**Settings › About › Check for updates**).
+
+**Requirements:** Android 9 or later.
 
 ## Features
 
-* Library tabs: Home, Albums, Songs, Playlists, Artists (reorderable, hideable), Genres and a
-  folder browser; sort, list/grid and shuffle everywhere.
-* Home: shortcuts, time-of-day mixes, recently added/played rows, pins; rows can be reordered.
-* Now playing: swipe-to-skip artwork, seek bar, repeat/shuffle, song info line, optional volume
-  slider, lyrics view (synced LRC with tap-to-seek), favourites, queue with drag reorder,
-  sleep timer (dial, presets, finish current song), speed and pitch.
-* Equalizer with 10/16/32 bands and 22 presets, bass boost, surround and volume boost, and AutoEq
-  headphone correction curves.
-* Plays Monkey's Audio (APE), WavPack and DSD (DSF/DFF) with built-in decoders, besides the formats
-  Android supports.
-* Tag editor and lyrics editor that write into the audio file; tags from MusicBrainz, Deezer or
-  iTunes and covers from the Cover Art Archive.
-* Listening stats (totals, streaks, heat map, top songs/albums/artists) and search with history.
-* Playlists: create, rename, reorder, import/export `.m3u`, smart lists.
-* Settings: themes (light/dark/system, Material You, AMOLED, palettes), now-playing themes,
-  tabs and home rows, blacklist, multi-artist/genre splitting, images, audio (fade, crossfade,
-  gapless, ReplayGain), backup and restore (manual and scheduled; restore also reads Oto Music backups).
-* Two playback engines (in-app DSP or platform audio effects), true two-decoder crossfade,
-  Google Cast to speakers and TVs.
-* 7 home-screen widgets (with favourite button), 4 launcher shortcuts, Android Auto browsing,
-  media buttons and playback resumption, "Open with" for audio files.
+- **Music library**: Home, Albums, Songs, Playlists, Artists, Genres and a folder browser, with sorting, list or grid
+  views and shuffle. Tabs and Home rows can be reordered or hidden.
+- **Synced lyrics** (LRC): tap a line to jump to it, find lyrics on lrclib.net, and edit or time them while the song
+  plays.
+- **Equalizer** with 10, 16 or 32 bands and 22 presets, bass boost, surround, volume boost and **AutoEq** headphone
+  correction.
+- **Hi-res and lossless formats**: Monkey's Audio (APE), WavPack and DSD (DSF / DFF) with built-in decoders, besides
+  FLAC, MP3, AAC, Opus and the other formats Android supports.
+- **Gapless playback, crossfade and ReplayGain**, plus speed, pitch and a sleep timer.
+- **Tag editor** that writes into the audio file, with tags from MusicBrainz, Deezer or iTunes and covers from the
+  Cover Art Archive.
+- **Playlists**: smart lists, and `.m3u` import and export.
+- **Listening stats**: totals, streaks, a heat map and your top songs, albums and artists.
+- **Android Auto, Google Cast**, 7 home-screen widgets and launcher shortcuts.
+- **Themes**: light, dark, AMOLED black, Material You and color palettes.
+- **Backup and restore**, by hand or on a schedule. It also reads Oto Music backups.
+- No ads, no account.
 
-## Build
+## FAQ
 
-Requirements: JDK 21 and the Android SDK with platform 37.2 (`platforms;android-37.2`), NDK 29.0.14206865 and
-CMake 4.1.2.
+**Is DLMusic free?** Yes. No ads, no premium tier; every feature is included.
 
-```powershell
+**Does it work offline?** Yes. It plays the files on your phone. It only uses the internet for optional things such as
+artist images, looking up lyrics, tags and covers, AutoEq profiles, casting and app updates.
+
+**Does it stream or download music?** No, it plays music you already have. To build a library from a Windows PC, see
+[DLForge](https://github.com/daviblro/dl-forge-releases), which downloads audio with tags, cover art and synced lyrics.
+
+**Is it on Google Play?** No, only here on GitHub.
+
+## Build from source
+
+With JDK 21 and the Android SDK (platform `android-37.2`, NDK 29.0.14206865 and CMake 4.1.2):
+
+```
 ./gradlew :app:assembleDebug
 ```
 
-The APK is written to `app/build/outputs/apk/debug/`. Minimum Android version is 9 (API 28).
+DLMusic is written in Kotlin with Jetpack Compose and Media3. See [docs/development.md](docs/development.md) for
+testing, signing and releases, and [CHANGELOG.md](CHANGELOG.md) for what changed in each version.
 
-Releases are built by GitHub Actions from `vX.Y.Z` tags, with notes taken from [CHANGELOG.md](CHANGELOG.md); the app
-updates itself from them (**Settings › About › Check for updates**). See [docs/development.md](docs/development.md).
+## Reporting a problem
 
-## Licences
+[Open an issue](https://github.com/daviblro/dl-music/issues/new/choose) with your DLMusic version, phone model and
+Android version. See [CONTRIBUTING.md](CONTRIBUTING.md) for what helps.
+
+## Third-party licences
 
 Fonts: Google Sans and Roboto Mono, both under the SIL Open Font License. Decoders: WavPack and the Monkey's Audio
 SDK, both BSD-3-Clause. AutoEq data (fetched at run time) is MIT. Texts in [docs/licenses](docs/licenses).
+
+---
+
+DLMusic is an independent project. Its screens and features are modelled on Oto Music
+([docs/REA-SPEC.md](docs/REA-SPEC.md)), but it contains no code, images or branding from it and is not affiliated with
+it.

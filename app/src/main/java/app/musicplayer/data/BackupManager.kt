@@ -34,7 +34,9 @@ object BackupManager {
             val root = JSONObject().put("version", 1).put("created", System.currentTimeMillis())
             root.put("playlists", JSONArray().apply {
                 dao.allPlaylists().forEach { p ->
-                    put(JSONObject().put("name", p.name).put("created", p.created).put("songs", JSONArray(dao.playlistSongIds(p.id).mapNotNull(pathOf))))
+                    val o = JSONObject().put("name", p.name).put("created", p.created).put("songs", JSONArray(dao.playlistSongIds(p.id).mapNotNull(pathOf)))
+                    dao.playlistFolder(p.id)?.let { o.put("folder", it.path).put("subfolders", it.subfolders) }
+                    put(o)
                 }
             })
             root.put("favorites", JSONArray(dao.allFavorites().mapNotNull { pathOf(it.songId) }))
@@ -66,7 +68,8 @@ object BackupManager {
                     for (i in 0 until arr.length()) {
                         val o = arr.getJSONObject(i)
                         val songs = o.getJSONArray("songs").let { s -> (0 until s.length()).mapNotNull { byPath[s.getString(it)] } }
-                        app.playlists.create(o.getString("name"), songs); count++
+                        val id = app.playlists.create(o.getString("name"), songs); count++
+                        o.optString("folder").takeIf { it.isNotEmpty() }?.let { app.playlists.follow(id, it, o.optBoolean("subfolders", true)) }
                     }
                 }
                 root.optJSONArray("favorites")?.let { arr -> for (i in 0 until arr.length()) byPath[arr.getString(i)]?.let { dao.addFavorite(FavoriteEntity(it.id)); count++ } }
@@ -91,7 +94,7 @@ object BackupManager {
     /** Writes a dated backup into a SAF tree folder (automatic backups). */
     suspend fun createInFolder(ctx: Context, tree: Uri): Result<Unit> {
         val dir = DocumentFile.fromTreeUri(ctx, tree) ?: return Result.failure(IllegalStateException("Choose folder"))
-        val name = "music-backup-" + SimpleDateFormat("yyyy-MM-dd-HHmm", Locale.US).format(Date()) + ".json"
+        val name = "DLMusic-backup-" + SimpleDateFormat("yyyy-MM-dd-HHmm", Locale.US).format(Date()) + ".json"
         val file = dir.createFile("application/json", name) ?: return Result.failure(IllegalStateException("Couldn't create backup"))
         return create(ctx, file.uri)
     }

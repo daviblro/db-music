@@ -1,5 +1,21 @@
 package app.musicplayer.ui.player
 
+import androidx.compose.ui.MotionDurationScale
+import androidx.compose.animation.core.Animatable
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
+import app.musicplayer.data.TagWriter
 import app.musicplayer.ui.theme.MonoFamily
 import app.musicplayer.playback.decoder.NativeDecoder
 
@@ -331,9 +347,14 @@ private fun rememberArtColor(song: Song?): Color? {
 private fun LyricsView(song: Song, position: Long, onEdit: () -> Unit) {
     val app = App.instance
     val stored by app.db.dao().lyrics(song.id).collectAsState(initial = null)
-    val sidecar by produceState<String?>(null, song.id) { value = withContext(Dispatchers.IO) { Lyrics.sidecar(song) } }
-    val text = stored?.text ?: sidecar
+    val ctx = LocalContext.current
+    // first = loaded; second = lyrics from the file's tags or a sidecar .lrc
+    val fileLyrics by produceState<Pair<Boolean, String?>>(false to null, song.id) {
+        value = true to (TagWriter.readLyrics(ctx, song) ?: withContext(Dispatchers.IO) { Lyrics.sidecar(song) })
+    }
+    val text = stored?.text?.takeIf { it.isNotBlank() } ?: fileLyrics.second
     if (text.isNullOrBlank()) {
+        if (!fileLyrics.first) return
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Text("No embedded lyrics found", style = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp))
             Spacer(Modifier.height(7.dp))
@@ -344,19 +365,61 @@ private fun LyricsView(song: Song, position: Long, onEdit: () -> Unit) {
     val lyrics = remember(text) { Lyrics.parse(text) }
     val state = rememberLazyListState()
     val current = if (lyrics.synced) lyrics.lines.indexOfLast { it.timeMs <= position + 200 } else -1
-    LaunchedEffect(current) { if (current >= 0) state.animateScrollToItem((current - 2).coerceAtLeast(0)) }
-    LazyColumn(state = state, modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(17.dp)), contentPadding = PaddingValues(vertical = 20.dp)) {
-        itemsIndexed(lyrics.lines) { i, l ->
-            val active = i == current
-            Text(
-                l.text, textAlign = if (lyrics.synced) TextAlign.Start else TextAlign.Center,
-                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = if (active) FontWeight.Bold else FontWeight.Medium, fontSize = 20.sp, lineHeight = 26.5.sp),
-                color = if (!lyrics.synced || active) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f),
-                modifier = Modifier.fillMaxWidth().clickable(enabled = lyrics.synced) { app.player.seekTo(l.timeMs) }.padding(vertical = 7.dp),
-            )
+    val dragged by state.interactionSource.collectIsDraggedAsState()
+    var lastDrag by remember { mutableLongStateOf(0L) }
+    LaunchedEffect(dragged) { if (dragged) lastDrag = Long.MAX_VALUE else if (lastDrag != 0L) lastDrag = System.currentTimeMillis() }
+    var placed by remember(text) { mutableStateOf(false) }
+    // Keeps the current line in the middle: a jump when the view opens, then a slow eased glide per line.
+    LaunchedEffect(current, text) {
+        if (current < 0 || System.currentTimeMillis() - lastDrag < 3000) return@LaunchedEffect
+        fun delta(): Float? {
+            val info = state.layoutInfo
+            val item = info.visibleItemsInfo.firstOrNull { it.index == current } ?: return null
+            return (item.offset + item.size / 2 - (info.viewportStartOffset + info.viewportEndOffset) / 2).toFloat()
+        }
+        if (!placed || delta() == null) {
+            state.scrollToItem(current)
+            delta()?.let { state.scrollBy(it) }
+            placed = true
+        } else delta()?.let { withContext(FullMotion) { state.animateScrollBy(it, tween(1600, easing = FastOutSlowInEasing)) } }
+    }
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val half = maxHeight / 2
+        LazyColumn(
+            state = state,
+            modifier = Modifier.fillMaxSize()
+                .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+                .drawWithContent {
+                    drawContent()
+                    // Lines fade out towards the top and bottom edges.
+                    val top = 48.dp.toPx() / size.height; val bottom = 64.dp.toPx() / size.height
+                    drawRect(
+                        Brush.verticalGradient(0f to Color.Transparent, top to Color.Black, 1f - bottom to Color.Black, 1f to Color.Transparent),
+                        blendMode = BlendMode.DstIn,
+                    )
+                },
+            contentPadding = PaddingValues(vertical = if (lyrics.synced) half else 48.dp),
+        ) {
+            itemsIndexed(lyrics.lines) { i, l ->
+                // The current line brightens slowly to full white; the others settle at 28%.
+                val target = if (!lyrics.synced || i == current) 1f else 0.28f
+                val alpha = remember { Animatable(target) }
+                LaunchedEffect(target) { withContext(FullMotion) { alpha.animateTo(target, tween(1600, easing = LinearOutSlowInEasing)) } }
+                Text(
+                    l.text, textAlign = TextAlign.Center,
+                    style = MaterialTheme.typography.headlineSmall.copy(fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Bold, fontSize = 32.sp, lineHeight = 37.sp),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.fillMaxWidth().graphicsLayer { this.alpha = alpha.value }
+                        .clickable(enabled = lyrics.synced, indication = null, interactionSource = null) { app.player.seekTo(l.timeMs) }
+                        .padding(horizontal = 8.dp, vertical = 25.dp),
+                )
+            }
         }
     }
 }
+
+/** Lyrics keep their glide and fade even when system animations are off, as in the original player. */
+internal object FullMotion : MotionDurationScale { override val scaleFactor = 1f }
 
 @Suppress("unused")
 private val unusedWidth = Modifier.width(0.dp)

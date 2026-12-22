@@ -6,6 +6,7 @@ import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.BackHandler
 import app.musicplayer.ui.screens.shareSongs
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material.icons.filled.MoreVert
@@ -81,6 +82,8 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -158,6 +161,8 @@ fun AppRoot(openPlayerRequest: Int, externalUri: Uri?, shortcut: Pair<String, Lo
     val route = backStack?.destination?.route
     val tabs = TAB_SPECS.filter { it.tab in settings.tabs }.sortedBy { settings.tabs.indexOf(it.tab) }
     val isTabRoot = tabs.any { it.route == route }
+    // The lyrics editor has its own player controls and handles the bottom insets itself
+    val ownBottomBar = route == "lyrics/{id}"
 
     LaunchedEffect(openPlayerRequest) { if (openPlayerRequest > 0 && ps.current != null) actions.playerExpanded = true }
     LaunchedEffect(externalUri) { externalUri?.let { app.player.playUri(it); actions.playerExpanded = true } }
@@ -190,7 +195,14 @@ fun AppRoot(openPlayerRequest: Int, externalUri: Uri?, shortcut: Pair<String, Lo
     var whatsNew by remember { mutableStateOf(Updater.takeWhatsNew(ctx0)) }
     var offerUpdate by remember { mutableStateOf(false) }
     val updateState by Updater.state.collectAsState()
-    LaunchedEffect(Unit) { Updater.checkOnStart(ctx0) { offerUpdate = true } }
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(lifecycle) {
+        val obs = androidx.lifecycle.LifecycleEventObserver { _, e ->
+            if (e == androidx.lifecycle.Lifecycle.Event.ON_START) Updater.checkOnStart(ctx0) { offerUpdate = true }
+        }
+        lifecycle.addObserver(obs)
+        onDispose { lifecycle.removeObserver(obs) }
+    }
     whatsNew?.let { (v, notes) -> WhatsNewDialog(v, notes) { whatsNew = null } }
     if (offerUpdate && whatsNew == null) UpdateDialog(updateState) { Updater.dismiss(); offerUpdate = false }
 
@@ -207,7 +219,7 @@ fun AppRoot(openPlayerRequest: Int, externalUri: Uri?, shortcut: Pair<String, Lo
                     snackbarHost = { SnackbarHost(snackbar) },
                     topBar = { if (isTabRoot) SearchPill(onMenu = { actions.openDrawer() }) },
                     bottomBar = {
-                        Column {
+                        if (!ownBottomBar) Column {
                             if (ps.current != null || ps.externalItem != null) MiniPlayer()
                             if (isTabRoot) {
                                 NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
@@ -232,7 +244,16 @@ fun AppRoot(openPlayerRequest: Int, externalUri: Uri?, shortcut: Pair<String, Lo
                         }
                     },
                 ) { pad ->
-                    NavHost(nav, startDestination = tabs.firstOrNull()?.route ?: Routes.HOME, modifier = Modifier.padding(pad)) {
+                    NavHost(nav, startDestination = tabs.firstOrNull()?.route ?: Routes.HOME, modifier = Modifier.padding(pad),
+                        // Fade through: the old page fades out quickly, then the new one fades in while growing slightly
+                        enterTransition = { androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(210, delayMillis = 90)) + androidx.compose.animation.scaleIn(androidx.compose.animation.core.tween(210, delayMillis = 90), initialScale = 0.92f) },
+                        exitTransition = { androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(90)) },
+                        popEnterTransition = { androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(210, delayMillis = 90)) + androidx.compose.animation.scaleIn(androidx.compose.animation.core.tween(210, delayMillis = 90), initialScale = 0.92f) },
+                        popExitTransition = { androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(90)) },
+                        // The back gesture scrubs the same fade through as the back button, instead of the library's default shrink
+                        predictivePopEnterTransition = { _ -> androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(210, delayMillis = 90)) + androidx.compose.animation.scaleIn(androidx.compose.animation.core.tween(210, delayMillis = 90), initialScale = 0.92f) },
+                        predictivePopExitTransition = { _ -> androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(90)) },
+                    ) {
                         composable(Routes.HOME) { HomeScreen() }
                         composable(Routes.ALBUMS) { AlbumsScreen() }
                         composable(Routes.SONGS) { SongsScreen() }
@@ -323,11 +344,36 @@ fun MiniPlayer() {
     val pos by app.player.position.collectAsState()
     val settings by app.settings.state.collectAsState()
     val song = ps.current
+    val scope = rememberCoroutineScope()
+    // Drag down: follows the finger; let go past half its height and playback stops and the queue clears.
+    val dragY = remember { androidx.compose.animation.core.Animatable(0f) }
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainer,
         shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
         modifier = Modifier.fillMaxWidth()
-            .pointerInput(Unit) { detectVerticalDragGestures { _, dy -> if (dy < -12) actions.playerExpanded = true } }
+            .offset { androidx.compose.ui.unit.IntOffset(0, dragY.value.toInt()) }
+            .graphicsLayer { alpha = 1f - (dragY.value / size.height.coerceAtLeast(1f)).coerceIn(0f, 0.7f) }
+            .pointerInput(Unit) {
+                var total = 0f
+                detectVerticalDragGestures(
+                    onDragStart = { total = 0f },
+                    onDragEnd = {
+                        val h = size.height.toFloat()
+                        scope.launch {
+                            if (dragY.value > h * 0.5f) {
+                                dragY.animateTo(h * 1.5f, androidx.compose.animation.core.tween(160))
+                                app.player.dismiss()
+                            } else dragY.animateTo(0f)
+                        }
+                    },
+                    onDragCancel = { scope.launch { dragY.animateTo(0f) } },
+                ) { change, dy ->
+                    total += dy
+                    if (dragY.value == 0f && total < -12) { actions.playerExpanded = true; return@detectVerticalDragGestures }
+                    change.consume()
+                    scope.launch { dragY.snapTo((dragY.value + dy).coerceAtLeast(0f)) }
+                }
+            }
             .clickable { actions.playerExpanded = true },
     ) {
         Column {

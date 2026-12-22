@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import app.musicplayer.data.db.MusicDao
 import app.musicplayer.data.db.PlaylistEntity
+import app.musicplayer.data.db.PlaylistFolderEntity
 import app.musicplayer.data.db.PlaylistSongEntity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -11,6 +12,9 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 class PlaylistRepository(
@@ -19,10 +23,64 @@ class PlaylistRepository(
     repo: MediaRepository,
     scope: CoroutineScope,
 ) {
-    val playlists: StateFlow<List<Playlist>> = combine(dao.playlists(), dao.playlistSongs(), repo.library) { pls, songs, lib ->
+    val playlists: StateFlow<List<Playlist>> = combine(dao.playlists(), dao.playlistSongs(), dao.playlistFolders(), repo.library) { pls, songs, links, lib ->
         val bySongs = songs.groupBy { it.playlistId }
-        pls.map { p -> Playlist(p.id, p.name, bySongs[p.id].orEmpty().sortedBy { it.position }.mapNotNull { lib.byId[it.songId] }, p.created) }
+        val linkOf = links.associateBy { it.playlistId }
+        pls.map { p ->
+            val link = linkOf[p.id]
+            Playlist(p.id, p.name, bySongs[p.id].orEmpty().sortedBy { it.position }.mapNotNull { lib.byId[it.songId] }, p.created,
+                link?.path, link?.subfolders ?: true)
+        }
     }.stateIn(scope, SharingStarted.Eagerly, emptyList())
+
+    private val syncLock = Mutex()
+
+    init {
+        // Folder-following playlists: whenever the library is rescanned (songs added, removed, moved or
+        // edited) or a link changes, bring each linked playlist in step with its folder.
+        scope.launch {
+            combine(dao.playlistFolders(), repo.library) { links, lib -> links to lib }.collect { (links, lib) ->
+                if (lib.loaded && lib.songs.isNotEmpty()) links.forEach { syncFolder(it, lib) }
+            }
+        }
+    }
+
+    /**
+     * Keeps the songs still in the folder in their current order, drops the ones that left it and
+     * appends new ones (by file path). Songs added by hand from elsewhere are not kept: the folder decides.
+     */
+    private suspend fun syncFolder(link: PlaylistFolderEntity, lib: Library) = syncLock.withLock {
+        val inFolder = lib.songs.filter { inFolder(it, link.path, link.subfolders) }.sortedBy { it.path.lowercase() }
+        val ids = inFolder.mapTo(LinkedHashSet()) { it.id }
+        val current = dao.playlistSongIds(link.playlistId)
+        val kept = current.filter { it in ids }.distinct()
+        val target = kept + inFolder.map { it.id }.filterNot { it in kept.toSet() }
+        if (target != current) setSongs(link.playlistId, target)
+    }
+
+    /** Makes the playlist follow [path]; its songs become the folder's songs right away. */
+    suspend fun follow(id: Long, path: String, subfolders: Boolean) = dao.setPlaylistFolder(PlaylistFolderEntity(id, path.trimEnd('/'), subfolders))
+
+    /** Stops following; the songs it has now stay. */
+    suspend fun unfollow(id: Long) = dao.clearPlaylistFolder(id)
+
+    suspend fun folderOf(id: Long): PlaylistFolderEntity? = dao.playlistFolder(id)
+
+    companion object {
+        fun inFolder(s: Song, path: String, subfolders: Boolean): Boolean =
+            s.folder == path || (subfolders && s.folder.startsWith("$path/"))
+
+        /** Every folder holding songs, plus their parents (for "include subfolders"), under the storage roots. */
+        fun folderChoices(lib: Library): List<String> {
+            val out = sortedSetOf<String>()
+            lib.songs.map { it.folder }.distinct().forEach { f ->
+                var p = f
+                while (p.isNotEmpty() && p.count { it == '/' } > 3) { out += p; p = p.substringBeforeLast('/', "") }
+                if (p.isNotEmpty()) out += p
+            }
+            return out.toList()
+        }
+    }
 
     suspend fun create(name: String, songs: List<Song> = emptyList()): Long {
         val id = dao.insertPlaylist(PlaylistEntity(name = name))
@@ -57,7 +115,7 @@ class PlaylistRepository(
 
     suspend fun rename(id: Long, name: String) = dao.renamePlaylist(id, name)
 
-    suspend fun delete(id: Long) { dao.clearPlaylist(id); dao.deletePlaylist(id) }
+    suspend fun delete(id: Long) { dao.clearPlaylistFolder(id); dao.clearPlaylist(id); dao.deletePlaylist(id) }
 
     data class External(val id: Long, val name: String, val count: Int)
 

@@ -36,6 +36,10 @@ data class PlaylistSongEntity(
     val songId: Long,
 )
 
+/** A playlist that follows a folder: its songs are kept in step with the songs in [path]. */
+@Entity
+data class PlaylistFolderEntity(@PrimaryKey val playlistId: Long, val path: String, val subfolders: Boolean)
+
 @Entity
 data class FavoriteEntity(@PrimaryKey val songId: Long, val added: Long = System.currentTimeMillis())
 
@@ -103,6 +107,18 @@ interface MusicDao {
     @Query("SELECT * FROM PlaylistEntity")
     suspend fun allPlaylists(): List<PlaylistEntity>
 
+    @Query("SELECT * FROM PlaylistFolderEntity")
+    fun playlistFolders(): Flow<List<PlaylistFolderEntity>>
+
+    @Query("SELECT * FROM PlaylistFolderEntity WHERE playlistId = :id")
+    suspend fun playlistFolder(id: Long): PlaylistFolderEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun setPlaylistFolder(f: PlaylistFolderEntity)
+
+    @Query("DELETE FROM PlaylistFolderEntity WHERE playlistId = :id")
+    suspend fun clearPlaylistFolder(id: Long)
+
     // ---- favourites
     @Query("SELECT songId FROM FavoriteEntity ORDER BY added DESC")
     fun favoriteIds(): Flow<List<Long>>
@@ -158,16 +174,25 @@ interface MusicDao {
     entities = [
         PlayEvent::class, PlaylistEntity::class, PlaylistSongEntity::class, FavoriteEntity::class,
         PinnedEntity::class, LyricsEntity::class, BlacklistEntity::class, SearchHistoryEntity::class,
+        PlaylistFolderEntity::class,
     ],
-    version = 1,
+    version = 2,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun dao(): MusicDao
 
     companion object {
+        /** 0.1.5: folder-following playlists. Explicit, so the fallback never wipes existing data. */
+        val MIGRATION_1_2 = object : androidx.room.migration.Migration(1, 2) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS `PlaylistFolderEntity` (`playlistId` INTEGER NOT NULL, `path` TEXT NOT NULL, `subfolders` INTEGER NOT NULL, PRIMARY KEY(`playlistId`))")
+            }
+        }
+
         fun create(context: Context): AppDatabase =
             Room.databaseBuilder(context, AppDatabase::class.java, "music.db")
+                .addMigrations(MIGRATION_1_2)
                 .fallbackToDestructiveMigration(true)
                 .build()
     }

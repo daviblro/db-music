@@ -126,8 +126,9 @@ class PlayerConnection(
                 val ids = prefs.getString("ids", "").orEmpty().split(',').mapNotNull { it.toLongOrNull() }.mapNotNull(lib::get)
                 if (ids.isNotEmpty()) {
                     val idx = prefs.getInt("index", 0).coerceIn(0, ids.lastIndex)
-                    c.setMediaItems(ids.map { it.toMediaItem() }, idx, prefs.getLong("pos", 0))
+                    // The saved queue is already in shuffled order: turn shuffle on before it is loaded so it isn't reshuffled
                     c.shuffleModeEnabled = prefs.getBoolean("shuffle", false)
+                    c.setMediaItems(ids.map { it.toMediaItem() }, idx, prefs.getLong("pos", 0))
                     c.repeatMode = prefs.getInt("repeat", Player.REPEAT_MODE_OFF)
                     c.prepare()
                 }
@@ -143,9 +144,11 @@ class PlayerConnection(
         if (songs.isEmpty()) return
         withController { c ->
             val keep = settings.state.value.keepShuffle && c.shuffleModeEnabled
-            c.shuffleModeEnabled = shuffle || keep
             val start = if (shuffle) songs.indices.random() else startIndex.coerceIn(0, songs.lastIndex)
+            // The service shuffles the queue when shuffle turns on, so set the new list first, in its own order
+            c.shuffleModeEnabled = false
             c.setMediaItems(songs.map { it.toMediaItem() }, start, 0)
+            c.shuffleModeEnabled = shuffle || keep
             c.prepare()
             fadePlay(c)
         }
@@ -162,6 +165,26 @@ class PlayerConnection(
         if (c.mediaItemCount == 0) { play(songs); return@withController }
         c.addMediaItems(c.currentMediaItemIndex + 1, songs.map { it.toMediaItem() })
     }
+
+    /** Plays [song] from [positionMs] without losing the queue: it goes right after the current song. */
+    fun playNow(song: Song, positionMs: Long) = withController { c ->
+        val next = c.currentMediaItemIndex + 1
+        when {
+            c.mediaItemCount == 0 -> c.setMediaItem(song.toMediaItem(), positionMs)
+            c.currentMediaItem?.mediaId == song.id.toString() -> c.seekTo(positionMs)
+            else -> {
+                if (next >= c.mediaItemCount || c.getMediaItemAt(next).mediaId != song.id.toString()) c.addMediaItem(next, song.toMediaItem())
+                c.seekTo(next, positionMs)
+            }
+        }
+        c.prepare(); fadePlay(c)
+    }
+
+    /** The position right now; [position] only refreshes four times a second. */
+    fun livePosition(): Long = controller?.currentPosition ?: 0
+
+    /** Stop at the end of the current song instead of moving on (the lyrics editor). [PlaybackService] follows it. */
+    val stopAtEnd = MutableStateFlow(false)
 
     fun addToQueue(songs: List<Song>) = withController { c ->
         if (c.mediaItemCount == 0) { play(songs); return@withController }
@@ -208,6 +231,9 @@ class PlayerConnection(
     fun removeAt(index: Int) = withController { it.removeMediaItem(index) }
     fun move(from: Int, to: Int) = withController { it.moveMediaItem(from, to) }
     fun clearQueue() = withController { it.clearMediaItems() }
+
+    /** Swipe-down on the mini player: stop, empty the queue (and the saved one) so the player goes away. */
+    fun dismiss() = withController { it.stop(); it.clearMediaItems() }
 
     fun setSpeedPitch(speed: Float, pitch: Float) {
         settings.setSpeed(speed); settings.setPitch(pitch)

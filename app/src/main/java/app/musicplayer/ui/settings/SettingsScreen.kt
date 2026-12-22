@@ -1,5 +1,25 @@
 package app.musicplayer.ui.settings
 
+import androidx.compose.material3.Switch
+import androidx.compose.material.icons.outlined.Science
+import androidx.compose.material.icons.outlined.Autorenew
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Assignment
+import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.SystemUpdate
+import androidx.compose.material.icons.outlined.NewReleases
+import androidx.compose.material.icons.outlined.Code
+import androidx.compose.material3.OutlinedButton
+import app.musicplayer.R
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.res.painterResource
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.input.pointer.pointerInput
@@ -30,6 +50,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.items
@@ -705,7 +726,7 @@ private fun BackupPage() {
             }
         }
         group("Manual") {
-            ClickRow("Create backup", "Save a backup file to a location you choose") { create.launch("music-backup.json") }
+            ClickRow("Create backup", "Save a backup file to a location you choose") { create.launch("DLMusic-backup.json") }
             Divider()
             ClickRow("Restore from backup", "Merge data from a backup file into the app") { open.launch(arrayOf("application/json", "application/zip", "*/*")) }
         }
@@ -751,50 +772,141 @@ private fun BackupPage() {
 @Composable
 fun AboutScreen() {
     val ctx = LocalContext.current
+    val actions = LocalActions.current
     val update by Updater.state.collectAsState()
     var autoCheck by remember { mutableStateOf(Updater.autoCheck(ctx)) }
     var prerelease by remember { mutableStateOf(Updater.includePrereleases(ctx)) }
     var showUpdate by remember { mutableStateOf(false) }
+    var licenses by remember { mutableStateOf(false) }
     if (showUpdate) UpdateDialog(update) { Updater.dismiss(); showUpdate = false }
-    SettingsPageScaffold("About", "App version, licenses and credits") {
-        group("Updates") {
-            ClickRow(
-                "Check for updates",
-                when (update) {
-                    UpdateState.Checking -> "Checking…"
-                    is UpdateState.Downloading -> "Downloading…"
-                    else -> "Installed version ${BuildConfig.VERSION_NAME}"
-                },
-            ) { showUpdate = true; Updater.check(ctx) }
-            Divider()
-            SwitchRow("Check automatically", "Look for a new version when the app starts, at most twice a day.", autoCheck) {
-                autoCheck = it; Updater.setAutoCheck(ctx, it)
-            }
-            Divider()
-            SwitchRow("Include pre-releases", "Also offer beta versions, which may be less stable.", prerelease) {
-                prerelease = it; Updater.setIncludePrereleases(ctx, it)
-            }
-        }
-        group(null) {
-            ClickRow("Version", BuildConfig.VERSION_NAME) {}
-            Divider()
-            ClickRow("Open-source licenses", "Jetpack Compose, Media3, Room, Coil, jaudiotagger") {}
-            Divider()
-            ClickRow("App info", "Permissions, storage and notifications") {
-                ctx.startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + ctx.packageName)))
+    if (licenses) LicensesDialog { licenses = false }
+    fun open(url: String) = runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+    val repo = "https://github.com/daviblro/dl-music"
+    val outline = MaterialTheme.colorScheme.outlineVariant
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 27.dp)) {
+        item {
+            Row(Modifier.statusBarsPadding().height(64.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = { actions.nav.popBackStack() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Navigate up") }
+                Text("About", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold), modifier = Modifier.padding(start = 12.dp))
             }
         }
         item {
-            Column(Modifier.fillMaxWidth().padding(27.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.primary, modifier = Modifier.size(60.dp)) {
-                    Icon(Icons.Outlined.LibraryMusic, null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.padding(15.dp))
+            // App card: icon, name, version chip and project links
+            Surface(shape = RoundedCornerShape(32.dp), color = Color.Transparent, border = androidx.compose.foundation.BorderStroke(1.dp, outline),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+                Column(Modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Box(Modifier.size(120.dp).clip(RoundedCornerShape(36.dp)), contentAlignment = Alignment.Center) {
+                        // Adaptive icon layers: the launcher shows the middle 72 of their 108dp
+                        Image(painterResource(R.drawable.ic_launcher_bg), null, Modifier.requiredSize(180.dp))
+                        Image(painterResource(R.drawable.ic_launcher_fg), null, Modifier.requiredSize(180.dp))
+                    }
+                    Text(stringResource(R.string.app_name), style = MaterialTheme.typography.headlineLarge, modifier = Modifier.padding(top = 18.dp, bottom = 10.dp))
+                    Surface(shape = CircleShape, color = Color.Transparent, border = androidx.compose.foundation.BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)) {
+                        Text("${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})", fontFamily = MonoFamily, color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp))
+                    }
+                    Row(Modifier.padding(top = 24.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        listOf(Triple(Icons.Outlined.Code, "GitHub", repo), Triple(Icons.Outlined.NewReleases, "Releases", "$repo/releases")).forEach { (icon, label, url) ->
+                            OutlinedButton(onClick = { open(url) }, modifier = Modifier.weight(1f).height(56.dp), shape = RoundedCornerShape(20.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp)) {
+                                Icon(icon, null, Modifier.size(20.dp)); Spacer(Modifier.width(8.dp)); Text(label, maxLines = 1, softWrap = false)
+                            }
+                        }
+                    }
                 }
-                Spacer(Modifier.height(10.dp))
-                Text("Made with care for local music.", color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
+        item {
+            AboutCard("Updates") {
+                AboutRow(Icons.Outlined.SystemUpdate, "Check for updates", when (update) {
+                    UpdateState.Checking -> "Checking…"
+                    is UpdateState.Downloading -> "Downloading…"
+                    else -> "Installed version ${BuildConfig.VERSION_NAME}"
+                }) { showUpdate = true; Updater.check(ctx) }
+                AboutSwitch(Icons.Outlined.Autorenew, "Check automatically", "Look for a new version each time you open the app.", autoCheck) { autoCheck = it; Updater.setAutoCheck(ctx, it) }
+                AboutSwitch(Icons.Outlined.Science, "Include pre-releases", "Also offer beta versions, which may be less stable.", prerelease) { prerelease = it; Updater.setIncludePrereleases(ctx, it) }
+            }
+        }
+        item {
+            AboutCard("Support") {
+                AboutRow(Icons.Outlined.History, "Changelog") { open("$repo/blob/main/CHANGELOG.md") }
+                AboutRow(Icons.Outlined.Info, "Provide feedback") { open("$repo/issues") }
+                AboutRow(Icons.Outlined.Assignment, "Open source licences") { licenses = true }
+                AboutRow(Icons.Outlined.Settings, "App info") {
+                    ctx.startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + ctx.packageName)))
+                }
+            }
+        }
+        item {
+            Text("Made with care for local music.", color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                modifier = Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 8.dp))
+        }
     }
-    @Suppress("UNUSED_VARIABLE") val unused = Modifier.background(Color.Transparent)
+}
+
+@Composable
+private fun AboutCard(title: String, content: @Composable ColumnScope.() -> Unit) {
+    Surface(shape = RoundedCornerShape(32.dp), color = Color.Transparent, border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+        Column(Modifier.padding(vertical = 16.dp)) {
+            Text(title.uppercase(), fontFamily = MonoFamily, letterSpacing = 2.sp, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(start = 24.dp, top = 8.dp, bottom = 8.dp))
+            content()
+        }
+    }
+}
+
+@Composable
+private fun AboutRow(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, summary: String? = null, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 24.dp, vertical = 18.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(icon, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        Column(Modifier.weight(1f).padding(start = 20.dp)) {
+            Text(title, style = MaterialTheme.typography.titleMedium)
+            if (summary != null) Text(summary, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+private fun AboutSwitch(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, summary: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable { onChange(!checked) }.padding(horizontal = 24.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(icon, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        Column(Modifier.weight(1f).padding(start = 20.dp, end = 12.dp)) {
+            Text(title, style = MaterialTheme.typography.titleMedium)
+            Text(summary, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Switch(checked, onChange)
+    }
+}
+
+/** The libraries the app ships with and their licences. */
+@Composable
+private fun LicensesDialog(onClose: () -> Unit) {
+    val libs = listOf(
+        "Jetpack Compose, Material 3, Navigation, Room, DataStore, Media3 (ExoPlayer), MediaRouter, Palette" to "Apache License 2.0",
+        "Google Cast SDK" to "Android Software Development Kit License",
+        "Coil" to "Apache License 2.0",
+        "OkHttp" to "Apache License 2.0",
+        "Kotlin, kotlinx.coroutines" to "Apache License 2.0",
+        "jaudiotagger" to "GNU LGPL 2.1",
+        "AutoEq headphone data" to "MIT License",
+        "Google Sans font" to "SIL Open Font License 1.1",
+        "Roboto Mono font" to "Apache License 2.0",
+    )
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("Open source licences") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                libs.forEach { (name, lic) ->
+                    Text(name, style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 10.dp))
+                    Text(lic, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onClose) { Text("Close") } },
+    )
 }
 
 @Suppress("unused")

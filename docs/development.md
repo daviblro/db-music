@@ -28,6 +28,16 @@ The version (`appVersionName`), the display name used in file names and release 
 repository the updater reads (`updateRepo`) live in `gradle.properties`. The version code is derived from the version,
 so pre-releases sort below their release (`1.0.0-beta.2` < `1.0.0`).
 
+## Name and icon
+
+The name is `app_name` in `strings.xml` and `appDisplayName` in `gradle.properties`; keep them the same. The application
+ID stays `app.musicplayer` so installed copies keep updating.
+
+The master icon is `docs/branding/icon.svg`. The launcher layers (`ic_launcher_bg`, `ic_launcher_fg`, and
+`ic_launcher_mono` for themed icons) and `ic_notification` are hand-written vector drawables of the same shapes, so
+change them together. `docs/branding/` also has `icon.png` (README) and `social-preview.png` (uploaded by hand under the
+repository's *Settings › General › Social preview*).
+
 ## Release signing
 
 Every release must be signed with the same key. Create it once and keep it (and its passwords) safe:
