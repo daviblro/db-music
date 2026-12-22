@@ -74,7 +74,10 @@ testing, signing and releases, and [CHANGELOG.md](CHANGELOG.md) for what changed
 [Open an issue](https://github.com/daviblro/dl-music/issues/new/choose) with your DLMusic version, phone model and
 Android version. See [CONTRIBUTING.md](CONTRIBUTING.md) for what helps.
 
-## Third-party licences
+## License
+
+DLMusic is released under the [MIT License](LICENSE): use, change and share it freely. It includes parts by others under
+their own licenses:
 
 Fonts: Google Sans and Roboto Mono, both under the SIL Open Font License. Decoders: WavPack and the Monkey's Audio
 SDK, both BSD-3-Clause. AutoEq data (fetched at run time) is MIT. Texts in [docs/licenses](docs/licenses).
