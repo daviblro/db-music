@@ -111,7 +111,7 @@ and drives the feature list below.
 | Views + MDC3 | Jetpack Compose Material 3 |
 | MusicService + MediaPlayer / native engine | Media3 ExoPlayer in a `MediaLibraryService` (Android Auto browse tree, media buttons, playback resumption) |
 | native EQ (`libaudiokit`) | `EffectsProcessor`, a Media3 `AudioProcessor` with 10/16/32 peaking bands, bass boost, surround, volume boost |
-| `libtaglib` | jaudiotagger (tag editor, embedded lyrics and covers) written back through `MediaStore.createWriteRequest` |
+| `libtaglib` | jaudiotagger (tag editor, embedded lyrics and covers) written back through `MediaStore.createWriteRequest`; it has no Opus support, so `OpusTags` reads the lyrics of .opus files and their tags can't be edited |
 | custom decoder (APE, WV, DSD) | `libaudiodecoders` (vendored WavPack and Monkey's Audio SDK, own DSD decimator) behind a Media3 extractor; files come from SAF "Extra formats folders" |
 | AutoEq | AutoEq parametric profiles from the AutoEq GitHub repository, applied as biquads before the EQ |
 | tag/cover download | MusicBrainz, Deezer and iTunes search; MusicBrainz Cover Art Archive |

@@ -53,6 +53,9 @@ object TagWriter {
 
     /** The lyrics stored in the file's own tags (ID3 USLT, Vorbis LYRICS, MP4 ©lyr), or null. Reads the file in place when it can. */
     suspend fun readLyrics(ctx: Context, song: Song): String? = withContext(Dispatchers.IO) {
+        if (song.fileName.endsWith(".opus", ignoreCase = true)) return@withContext runCatching {
+            ctx.contentResolver.openInputStream(song.uri)?.buffered()?.use { OpusTags.read(it, "LYRICS", "UNSYNCEDLYRICS") }?.trim()
+        }.getOrNull()
         fun from(f: File) = AudioFileIO.read(f).tag?.getFirst(FieldKey.LYRICS)?.trim('\u0000', ' ', '\n', '\r')?.takeIf { it.isNotBlank() }
         val direct = File(song.path)
         if (direct.canRead()) runCatching { return@withContext from(direct) }
