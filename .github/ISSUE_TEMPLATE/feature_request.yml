@@ -1,0 +1,27 @@
+name: Feature request
+description: Suggest an idea or an improvement for DLMusic.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please [search the existing issues](https://github.com/daviblro/dl-music/issues?q=is%3Aissue) first.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: The problem or the task, in your own words.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would help?
+      description: How you imagine it working in DLMusic.
+    validations:
+      required: true
+  - type: textarea
+    id: now
+    attributes:
+      label: How do you do it today?
+      description: A workaround, or another app.
