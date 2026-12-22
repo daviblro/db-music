@@ -10,6 +10,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); ver
 
 ## Unreleased
 
+### Changed
+
+- The app is now called **DLMusic** and has a new icon, on the home screen, in **Settings › About** and in
+  notifications. It installs as a normal update, and your library data, playlists and settings stay as they are.
+- On Android 13 and later, the icon follows your wallpaper colors when themed icons are turned on.
+
 ## [0.1.10] - 2026-12-21
 
 ### Added
@@ -176,14 +182,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); ver
 - **Settings › About › Check for updates** installs new versions from inside the app, and a *What's new* dialog
   after an update shows what changed.
 
-[0.1.10]: https://github.com/daviblro/music-player/releases/tag/v0.1.10
-[0.1.9]: https://github.com/daviblro/music-player/releases/tag/v0.1.9
-[0.1.8]: https://github.com/daviblro/music-player/releases/tag/v0.1.8
-[0.1.7]: https://github.com/daviblro/music-player/releases/tag/v0.1.7
-[0.1.6]: https://github.com/daviblro/music-player/releases/tag/v0.1.6
-[0.1.5]: https://github.com/daviblro/music-player/releases/tag/v0.1.5
-[0.1.4]: https://github.com/daviblro/music-player/releases/tag/v0.1.4
-[0.1.3]: https://github.com/daviblro/music-player/releases/tag/v0.1.3
-[0.1.2]: https://github.com/daviblro/music-player/releases/tag/v0.1.2
-[0.1.1]: https://github.com/daviblro/music-player/releases/tag/v0.1.1
-[0.1.0]: https://github.com/daviblro/music-player/releases/tag/v0.1.0
+[0.1.10]: https://github.com/daviblro/dl-music/releases/tag/v0.1.10
+[0.1.9]: https://github.com/daviblro/dl-music/releases/tag/v0.1.9
+[0.1.8]: https://github.com/daviblro/dl-music/releases/tag/v0.1.8
+[0.1.7]: https://github.com/daviblro/dl-music/releases/tag/v0.1.7
+[0.1.6]: https://github.com/daviblro/dl-music/releases/tag/v0.1.6
+[0.1.5]: https://github.com/daviblro/dl-music/releases/tag/v0.1.5
+[0.1.4]: https://github.com/daviblro/dl-music/releases/tag/v0.1.4
+[0.1.3]: https://github.com/daviblro/dl-music/releases/tag/v0.1.3
+[0.1.2]: https://github.com/daviblro/dl-music/releases/tag/v0.1.2
+[0.1.1]: https://github.com/daviblro/dl-music/releases/tag/v0.1.1
+[0.1.0]: https://github.com/daviblro/dl-music/releases/tag/v0.1.0

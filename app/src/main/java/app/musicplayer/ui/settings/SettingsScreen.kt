@@ -18,7 +18,6 @@ import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material3.OutlinedButton
 import app.musicplayer.R
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -51,6 +50,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.items
@@ -726,7 +726,7 @@ private fun BackupPage() {
             }
         }
         group("Manual") {
-            ClickRow("Create backup", "Save a backup file to a location you choose") { create.launch("music-backup.json") }
+            ClickRow("Create backup", "Save a backup file to a location you choose") { create.launch("DLMusic-backup.json") }
             Divider()
             ClickRow("Restore from backup", "Merge data from a backup file into the app") { open.launch(arrayOf("application/json", "application/zip", "*/*")) }
         }
@@ -781,7 +781,7 @@ fun AboutScreen() {
     if (showUpdate) UpdateDialog(update) { Updater.dismiss(); showUpdate = false }
     if (licenses) LicensesDialog { licenses = false }
     fun open(url: String) = runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
-    val repo = "https://github.com/daviblro/music-player"
+    val repo = "https://github.com/daviblro/dl-music"
     val outline = MaterialTheme.colorScheme.outlineVariant
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 27.dp)) {
         item {
@@ -795,8 +795,10 @@ fun AboutScreen() {
             Surface(shape = RoundedCornerShape(32.dp), color = Color.Transparent, border = androidx.compose.foundation.BorderStroke(1.dp, outline),
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
                 Column(Modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Box(Modifier.size(120.dp).clip(RoundedCornerShape(36.dp)).background(colorResource(R.color.icon_bg)), contentAlignment = Alignment.Center) {
-                        Image(painterResource(R.drawable.ic_launcher_fg), null, Modifier.fillMaxSize())
+                    Box(Modifier.size(120.dp).clip(RoundedCornerShape(36.dp)), contentAlignment = Alignment.Center) {
+                        // Adaptive icon layers: the launcher shows the middle 72 of their 108dp
+                        Image(painterResource(R.drawable.ic_launcher_bg), null, Modifier.requiredSize(180.dp))
+                        Image(painterResource(R.drawable.ic_launcher_fg), null, Modifier.requiredSize(180.dp))
                     }
                     Text(stringResource(R.string.app_name), style = MaterialTheme.typography.headlineLarge, modifier = Modifier.padding(top = 18.dp, bottom = 10.dp))
                     Surface(shape = CircleShape, color = Color.Transparent, border = androidx.compose.foundation.BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)) {

@@ -1,0 +1,4 @@
+<resources>
+    <!-- Overrides Media3's default icon for the playback notification. -->
+    <drawable name="media3_notification_small_icon">@drawable/ic_notification</drawable>
+</resources>

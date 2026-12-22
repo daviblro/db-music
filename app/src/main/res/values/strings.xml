@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">Music</string>
+    <string name="app_name">DLMusic</string>
     <string name="widget_card">Card</string>
     <string name="widget_card_colored">Colored card</string>
     <string name="widget_large">Large</string>
