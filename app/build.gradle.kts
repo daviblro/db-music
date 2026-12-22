@@ -74,7 +74,7 @@ android {
     }
 }
 
-// <appDisplayName>-<version>.apk, the name the release workflow publishes and the updater looks for
+// <appDisplayName>-<version>-release.apk, the name the release workflow publishes and the updater looks for
 base.archivesName = "${providers.gradleProperty("appDisplayName").get()}-$appVersionName"
 
 ksp { arg("room.generateKotlin", "true") }

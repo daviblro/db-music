@@ -82,7 +82,7 @@ def release_notes(section: dict, app_name: str) -> str:
         "",
         f"**{app_name}** is a local music player for Android 9 and later.",
         "",
-        f"**Download:** `{app_name}-{v}.apk` below, or update from inside the app "
+        f"**Download:** `{app_name}-{v}-release.apk` below, or update from inside the app "
         "(**Settings › About › Check for updates**). `SHA256SUMS.txt` lists the checksums.",
         "",
     ])
