@@ -10,6 +10,94 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); ver
 
 ## Unreleased
 
+## [0.1.11] - 2026-12-22
+
+### Changed
+
+- The app is now called **DLMusic** and has a new icon, on the home screen, in **Settings › About** and in
+  notifications. It installs as a normal update, and your library data, playlists and settings stay as they are.
+- On Android 13 and later, the icon follows your wallpaper colors when themed icons are turned on.
+
+## [0.1.10] - 2026-12-21
+
+### Added
+
+- **Edit lyrics:** play the song while you edit, with a seek bar and 3-second jumps, and see synced lyrics follow it
+  live. Tap a line to jump to it, set it to the current time, nudge it by 0.1 s, or edit, add and delete lines.
+- **Edit lyrics:** time plain lyrics by tapping **Stamp** as each line starts.
+- **Edit lyrics:** an offset with − / + buttons shows all lines earlier or later. The original times are kept, so it
+  can be changed or reset at any time.
+- **Edit lyrics:** undo and redo, and a question before leaving with unsaved changes.
+
+### Changed
+
+- **Edit lyrics** has more room for the text. Writing the lyrics into the audio file is now a switch in its ⋮ menu
+  instead of a question after every save.
+
+### Fixed
+
+- **Now playing › Lyrics:** the offset stored in some synced lyrics files is no longer ignored.
+
+## [0.1.9] - 2026-12-20
+
+### Fixed
+
+- **Shuffle:** the queue is now shuffled too, so *Up next* shows the songs in the order they will play.
+  Shuffle no longer stops partway through the queue (where even Next did nothing); after the last song it
+  shuffles everything again and keeps going.
+
+## [0.1.8] - 2026-12-19
+
+### Changed
+
+- **Now playing › Lyrics:** synced lyrics are larger, bold and centered, with the current line kept in the middle.
+  Each new line glides into place and slowly brightens while the others dim, and the edges fade out.
+- **Back gesture:** with gesture navigation, swiping back plays the same fade between pages as the back button,
+  following your finger, instead of shrinking the page.
+
+## [0.1.7] - 2026-12-19
+
+### Fixed
+
+- **Now playing › Lyrics** shows lyrics embedded in the song file (plain or synced), instead of saying none were
+  found. **Edit lyrics** also starts from them.
+
+## [0.1.6] - 2026-12-18
+
+### Added
+
+- **Playlists:** the grid can show 2, 3, 4 or 5 columns. With the grid on, tap the grid button to choose.
+- **Playlists › + › Playlist from folder** has a *Follow this folder* checkbox. Untick it to copy the folder's songs
+  once without keeping the playlist in step with the folder.
+
+### Changed
+
+- **Playlists:** the + button is smaller.
+- Choosing a folder for a playlist now opens the system folder picker instead of a list of folders.
+
+## [0.1.5] - 2026-12-18
+
+### Added
+
+- **Mini player:** swipe it down to stop playback and clear the queue, so it goes away.
+- **Playlists:** a playlist can follow a folder, so songs added to, removed from or edited in that folder update it
+  automatically. Use **Playlists › + › Playlist from folder**, or **Follow a folder** in a playlist's menu. Backups
+  keep the link.
+
+## [0.1.4] - 2026-12-18
+
+### Changed
+
+- The About page has a new layout: an app card with the version and project links, then Updates and Support sections.
+- Moving between pages now uses a quick fade-through animation, in both directions.
+- The automatic update check now runs every time the app is opened (at most once an hour) instead of only when the app process starts.
+
+### Fixed
+
+- Deleting a playlist from its menu did nothing: the confirmation never appeared. Choose artwork and Save as file from the same menu had the same problem.
+- A failed automatic update check no longer delays the next one by half a day.
+- The Open source licences row on the About page now opens the list of libraries.
+
 ## [0.1.3] - 2026-12-18
 
 ### Added
@@ -96,7 +184,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); ver
 - **Settings › About › Check for updates** installs new versions from inside the app, and a *What's new* dialog
   after an update shows what changed.
 
-[0.1.3]: https://github.com/daviblro/music-player/releases/tag/v0.1.3
-[0.1.2]: https://github.com/daviblro/music-player/releases/tag/v0.1.2
-[0.1.1]: https://github.com/daviblro/music-player/releases/tag/v0.1.1
-[0.1.0]: https://github.com/daviblro/music-player/releases/tag/v0.1.0
+[0.1.11]: https://github.com/daviblro/dl-music/releases/tag/v0.1.11
+[0.1.10]: https://github.com/daviblro/dl-music/releases/tag/v0.1.10
+[0.1.9]: https://github.com/daviblro/dl-music/releases/tag/v0.1.9
+[0.1.8]: https://github.com/daviblro/dl-music/releases/tag/v0.1.8
+[0.1.7]: https://github.com/daviblro/dl-music/releases/tag/v0.1.7
+[0.1.6]: https://github.com/daviblro/dl-music/releases/tag/v0.1.6
+[0.1.5]: https://github.com/daviblro/dl-music/releases/tag/v0.1.5
+[0.1.4]: https://github.com/daviblro/dl-music/releases/tag/v0.1.4
+[0.1.3]: https://github.com/daviblro/dl-music/releases/tag/v0.1.3
+[0.1.2]: https://github.com/daviblro/dl-music/releases/tag/v0.1.2
+[0.1.1]: https://github.com/daviblro/dl-music/releases/tag/v0.1.1
+[0.1.0]: https://github.com/daviblro/dl-music/releases/tag/v0.1.0

@@ -25,7 +25,9 @@ and drives the feature list below.
 * **Main shell**: rounded pill search bar on top (hamburger · "Search your music" · cast icon);
   bottom NavigationBar with 5 tabs: Home, Albums, Songs, Playlists, Artists (label only on
   selected tab, pill indicator). Mini player docked above the nav bar (art, title, artist,
-  play/pause, thin progress line at bottom edge). Navigation drawer.
+  play/pause, thin progress line at bottom edge; swipe up opens the player, swipe down past half its
+  height stops playback and clears the queue — a clone addition). Navigation drawer. Pages change with a fade through (Fragment 1.8 + Material transitions); the predictive
+  back gesture scrubs that same fade through rather than the system default shrink.
 * **Drawer**: hero header (current song art blurred background, art + title + artist), rows
   Library (count), Folders (count), Playing queue (count), Equalizer, Listening stats,
   Scan media, Settings; footer "Buy … Music+" card (omitted here — everything unlocked).
@@ -40,6 +42,11 @@ and drives the feature list below.
 * **Songs**: sort pill + shuffle; rows with 56dp rounded art, title, "artist · mm:ss", ⋮.
   Now-playing row highlighted with accent title + animated bars.
 * **Playlists**: empty state ("No playlists found" + hint) + FAB "+" (create / import m3u).
+  Clone additions: grid of 2-5 columns (tap the selected grid button). A playlist can follow a folder
+  chosen with the system folder picker (FAB "Playlist from folder", with a "Follow this folder" checkbox
+  to copy the songs once instead; or "Follow a folder" / "Stop following folder" in its menu; optional
+  subfolders). On every library rescan the songs still in
+  the folder keep their order, ones that left are dropped and new ones are appended by path.
 * **Song menu (bottom sheet)**: header (art, title, "artist · album", heart) then grouped
   cards: [Play next, Add to queue, Add to playlist, Pin to home] [Go to album, Go to artist,
   Go to album artist, Go to folder] [Tag editor, Edit lyrics] [Blacklist, Details, Share,
@@ -50,9 +57,27 @@ and drives the feature list below.
   - More menu: Equalizer, Speed & Pitch, Save playing queue, Clear playing queue, Go to …,
     Add to playlist, Tag editor, Edit lyrics…
   - Queue sheet "Up next": numbered art badges, ⋮, drag handle, current row highlighted.
+  - Shuffle reorders the queue itself: the current song first, the rest in random order, so "Up next" is the
+    real play order. Turning it off restores the earlier order (songs added meanwhile at the end). When the
+    last song starts with shuffle on (repeat one excepted), the others are shuffled again after it, so it never ends.
   - Sleep timer sheet: "PLAYBACK / Sleep timer", circular dial (minutes), "STOPS AT hh:mm",
     preset chips 5m 10m 15m 30m 45m 1h 1h 30m, "Finish current song" switch, Cancel / Start.
-  - Lyrics mode replaces art ("No embedded lyrics found · Tap to edit").
+  - Lyrics mode replaces art. It shows saved lyrics, else the file's embedded lyrics tag, else a sidecar .lrc;
+    with none, "No embedded lyrics found · Tap to edit".
+    Synced view: Roboto bold 32sp / 37sp line height, centered; current line held at the vertical centre; other lines
+    at 28% opacity; on each line change a ~1.6 s eased glide while the new line brightens and the old one dims;
+    48dp top / 64dp bottom edge fades. Runs even with system animations off. Line times include the `[offset:]` tag.
+* **Edit lyrics** (clone's own design): no mini player; a dock with offset, seek bar, −3 s / play / +3 s and Stamp, which
+  shrinks to one row above the keyboard. Two views of the same text: *Timing* (*Lines* while plain) and *Raw*.
+  - Timing: a row per line, the playing one highlighted and kept a third of the way down; dragging the list stops that
+    until **Follow** or Play. Tapping a row seeks to it and opens its tools: Now, −0.1 s / +0.1 s, edit, insert below,
+    clear time, delete. Long-pressing a time sets it to now. Repeated timestamps become separate lines.
+  - Stamp times the picked line, else the first without a time, and moves to the next line with words.
+  - Offset: ±100 ms steps (hold to repeat), ±30 s, tap the value to type it. + shows lines later. Saved as the LRC
+    `[offset:]` tag, whose sign is the opposite; line times never change, and times below zero are held at 00:00.
+  - It controls the song being edited: if another one is loaded, Play adds the edited song after it and jumps there.
+    While the screen is open, playback stops at the end of the song and doesn't crossfade.
+  - Saving stores the text in the app and, with "Embed in audio file" on, in the file's tag too.
 * **Search**: back arrow + text field, filter chips All/Songs/Albums/Artists/…, sections
   "RECENTLY PLAYED", results grouped "4 SONGS", "1 ALBUM" with matched text highlighted.
 * **Album detail**: blurred art backdrop, centered art, title, "2018 · 4 Songs · 2m",
@@ -115,7 +140,7 @@ Measurements were taken from UI-automator dumps of both apps on the same emulato
 * No Play Billing: every paid feature is unlocked and the drawer's purchase card is omitted. The Music+ features
   (32-band EQ, AutoEq, custom decoder, tags and covers download) are all included.
 * Oto's decoder also covers Opus and FLAC; here those use Android's own decoders. DSD is converted to PCM (no DoP).
-* Visual identity is this app's own: icons, widget artwork, launcher icon and font
+* Visual identity is this app's own (DLMusic): icons, widget artwork, launcher icon and font
   (Google Sans instead of the proprietary Product Sans) are not copied from Oto.
 * Compared screen by screen with Oto premium. AutoEq's Bass+, Treble+ and V-shape targets are this app's own
   shelf filters, since Oto's target curves are not published; the What's new dialog shows this app's changelog.

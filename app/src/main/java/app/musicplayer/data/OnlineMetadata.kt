@@ -49,7 +49,7 @@ object OnlineMetadata {
         }.filter { it.plain.isNotBlank() || it.synced.isNotBlank() }
     }
 
-    private val userAgent = "MusicPlayer/${BuildConfig.VERSION_NAME} ( https://github.com/${BuildConfig.UPDATE_REPO} )"
+    private val userAgent = "DLMusic/${BuildConfig.VERSION_NAME} ( https://github.com/${BuildConfig.UPDATE_REPO} )"
     private val http by lazy {
         OkHttpClient.Builder().connectTimeout(15, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS).build()
     }

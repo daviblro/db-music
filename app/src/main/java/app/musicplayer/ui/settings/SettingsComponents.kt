@@ -81,6 +81,7 @@ fun SettingsPageScaffold(title: String, description: String? = null, content: La
 fun LazyListScope.group(title: String?, content: @Composable ColumnScope.() -> Unit) {
     item {
         if (title != null) Text(title.uppercase(), fontSize = 14.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp, color = MaterialTheme.colorScheme.tertiary, modifier = Modifier.padding(start = 22.dp, top = 24.dp, bottom = 14.dp))
+        else Spacer(Modifier.height(16.dp))
         Surface(shape = RoundedCornerShape(28.dp), color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp)) {
             Column(content = content)
         }
