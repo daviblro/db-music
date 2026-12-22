@@ -2,20 +2,20 @@
 
 ## Supported versions
 
-Only the [latest release](https://github.com/daviblro/db-music/releases/latest) gets security fixes. Installed copies
+Only the [latest release](https://github.com/daviblro/own-music/releases/latest) gets security fixes. Installed copies
 offer updates from this repository when **Settings › About › Check automatically** is on.
 
 ## Reporting a vulnerability
 
 Please report it privately, **not** in a public issue: open the
-[Security tab › Report a vulnerability](https://github.com/daviblro/db-music/security/advisories/new) form.
+[Security tab › Report a vulnerability](https://github.com/daviblro/own-music/security/advisories/new) form.
 
-Include the DB Music version, what an attacker could do, and the steps or a file that shows it. Once a fix is released,
+Include the OwnMusic version, what an attacker could do, and the steps or a file that shows it. Once a fix is released,
 the report can be published as an advisory, crediting you if you like.
 
 ## Scope
 
-In scope: the DB Music app, its update mechanism, its built-in decoders (Monkey's Audio, WavPack, DSD), and how it
+In scope: the OwnMusic app, its update mechanism, its built-in decoders (Monkey's Audio, WavPack, DSD), and how it
 handles audio files, tags, lyrics, playlists and backups.
 
 ## Good to know

@@ -30,9 +30,18 @@ so pre-releases sort below their release (`1.0.0-beta.2` < `1.0.0`).
 
 ## Name and icon
 
-The name is `app_name` in `strings.xml` and `appDisplayName` in `gradle.properties`; keep them the same. In the APK file
-name its spaces become hyphens (`DB-Music-<version>-release.apk`). The application ID stays `app.musicplayer` so
-installed copies keep updating.
+The name is `app_name` in `strings.xml` and `appDisplayName` in `gradle.properties`; keep them the same and
+without spaces, since the name is also the APK's (`OwnMusic-<version>-release.apk`) and GitHub renames files that have
+spaces.
+
+The app was called Music (up to 0.1.10), DLMusic (0.1.11 and 0.1.12) and, unreleased, DB Music. What an installed copy
+depends on never had the name in it, so leave these as they are when renaming:
+
+- the application ID `app.musicplayer` and the signing key, or Android refuses the update;
+- the class names of the activity, service and widget receivers, or placed widgets and shortcuts disappear;
+- the storage names: `music.db`, the `settings` DataStore and the shared preferences.
+
+Restoring a backup goes by the file's content, not its name, so backups made under any of these names still work.
 
 The master icon is `docs/branding/icon.svg`. The launcher layers (`ic_launcher_bg`, `ic_launcher_fg`, and
 `ic_launcher_mono` for themed icons) and `ic_notification` are hand-written vector drawables of the same shapes, so

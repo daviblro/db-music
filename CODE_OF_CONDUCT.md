@@ -1,6 +1,6 @@
 # Code of Conduct
 
-DB Music's issues and pull requests are a place to report problems, ask questions and suggest ideas. Everyone taking
+OwnMusic's issues and pull requests are a place to report problems, ask questions and suggest ideas. Everyone taking
 part is expected to keep it friendly and useful.
 
 ## Expected
@@ -25,7 +25,7 @@ temporarily or permanently, depending on how serious and how repeated the behavi
 ## Reporting
 
 Report a problem to the maintainer privately, from the
-[Security tab › Report a vulnerability](https://github.com/daviblro/db-music/security/advisories/new)
+[Security tab › Report a vulnerability](https://github.com/daviblro/own-music/security/advisories/new)
 form (use it for conduct reports too, and say so in the title), or use GitHub's
 [report content](https://docs.github.com/en/communities/maintaining-your-safety-on-github/reporting-abuse-or-spam)
 option on the comment. Reports are kept confidential.

@@ -1,6 +1,6 @@
 # Project guidance
 
-**DB Music**: Android music player in Kotlin + Jetpack Compose (Media3, Room, DataStore, Coil). One module, `app/`.
+**OwnMusic**: Android music player in Kotlin + Jetpack Compose (Media3, Room, DataStore, Coil). One module, `app/`.
 Behaviour reference: `docs/REA-SPEC.md`. Build and release steps: `docs/development.md`.
 
 ## Workflow
@@ -35,7 +35,7 @@ Behaviour reference: `docs/REA-SPEC.md`. Build and release steps: `docs/developm
 
 ## Gotchas
 
-- The app is named DB Music (`app_name`, `appDisplayName`; repository `db-music`), but the application ID and package stay
+- The app is named OwnMusic (`app_name`, `appDisplayName`; repository `own-music`), but the application ID and package stay
   `app.musicplayer`: changing the ID would make it a different app that installed copies cannot update to.
 - Release builds must be signed with the same key every time, or installed apps refuse the update.
 - Home-screen widgets are RemoteViews: only framework attributes (`android:tint`, not `app:tint`).

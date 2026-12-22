@@ -1,11 +1,11 @@
 name: Feature request
-description: Suggest an idea or an improvement for DB Music.
+description: Suggest an idea or an improvement for OwnMusic.
 labels: [enhancement]
 body:
   - type: markdown
     attributes:
       value: |
-        Please [search the existing issues](https://github.com/daviblro/db-music/issues?q=is%3Aissue) first.
+        Please [search the existing issues](https://github.com/daviblro/own-music/issues?q=is%3Aissue) first.
   - type: textarea
     id: problem
     attributes:
@@ -17,7 +17,7 @@ body:
     id: idea
     attributes:
       label: What would help?
-      description: How you imagine it working in DB Music.
+      description: How you imagine it working in OwnMusic.
     validations:
       required: true
   - type: textarea

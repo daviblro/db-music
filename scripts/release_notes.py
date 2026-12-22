@@ -83,7 +83,7 @@ def release_notes(section: dict, app_name: str) -> str:
         f"**{app_name}** is a free offline music player for Android 9 and later: synced lyrics, a 32-band equalizer, a tag "
         "editor, gapless playback, and FLAC, APE, WavPack and DSD support.",
         "",
-        f"**Download:** `{app_name.replace(' ', '-')}-{v}-release.apk` below, or update from inside the app "
+        f"**Download:** `{app_name}-{v}-release.apk` below, or update from inside the app "
         "(**Settings › About › Check for updates**). `SHA256SUMS.txt` lists the checksums. "
         f"[About {app_name}](https://github.com/{gradle_property('updateRepo')}#readme)",
         "",

@@ -1,16 +1,16 @@
 name: Bug report
-description: Something in DB Music does not work as it should.
+description: Something in OwnMusic does not work as it should.
 labels: [bug]
 body:
   - type: markdown
     attributes:
       value: |
-        Thanks for reporting. Please first update to the [latest release](https://github.com/daviblro/db-music/releases/latest) and [search the existing issues](https://github.com/daviblro/db-music/issues?q=is%3Aissue).
-        Security problems: do not use this form, see [SECURITY.md](https://github.com/daviblro/db-music/blob/main/SECURITY.md).
+        Thanks for reporting. Please first update to the [latest release](https://github.com/daviblro/own-music/releases/latest) and [search the existing issues](https://github.com/daviblro/own-music/issues?q=is%3Aissue).
+        Security problems: do not use this form, see [SECURITY.md](https://github.com/daviblro/own-music/blob/main/SECURITY.md).
   - type: input
     id: version
     attributes:
-      label: DB Music version
+      label: OwnMusic version
       description: Shown in Settings › About.
       placeholder: "0.1.10"
     validations:

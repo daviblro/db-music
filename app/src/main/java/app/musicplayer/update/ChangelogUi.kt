@@ -84,7 +84,7 @@ import kotlinx.coroutines.launch
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 
-const val PROJECT_URL = "https://github.com/daviblro/db-music"
+const val PROJECT_URL = "https://github.com/daviblro/own-music"
 
 /** The version card lists this many entries before "Show all". */
 private const val HIGHLIGHTS = 6
