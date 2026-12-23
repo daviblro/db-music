@@ -49,13 +49,13 @@ class MediaRepository(
 
     private data class LibOpts(
         val multiArtists: Boolean, val artistSep: String, val artistWords: String, val multiGenres: Boolean, val genreSep: String, val genreWords: String,
-        val minDur: Int, val maxDur: Int, val singles: Boolean,
+        val minDur: Int, val maxDur: Int, val singles: Boolean, val onlyFolders: List<String>,
     )
 
     val library: StateFlow<Library> = combine(
         raw, loaded, dao.blacklist(),
         settings.state.map {
-            LibOpts(it.multipleArtists, it.artistSeparators, it.artistWords, it.multipleGenres, it.genreSeparators, it.genreWords, it.minDurationSec, it.maxDurationSec, it.includeSingles)
+            LibOpts(it.multipleArtists, it.artistSeparators, it.artistWords, it.multipleGenres, it.genreSeparators, it.genreWords, it.minDurationSec, it.maxDurationSec, it.includeSingles, it.onlyFolders)
         }.distinctUntilChanged(),
     ) { songs, isLoaded, blacklist, o ->
         build(songs, blacklist, o, isLoaded)
@@ -158,7 +158,7 @@ class MediaRepository(
 
     private fun build(all: List<Song>, blacklist: List<String>, o: LibOpts, isLoaded: Boolean): Library {
         val songs = all.filter { s ->
-            s.duration >= o.minDur * 1000L && (o.maxDur <= 0 || s.duration <= o.maxDur * 1000L) && blacklist.none { b -> s.path.startsWith(b) }
+            s.duration >= o.minDur * 1000L && (o.maxDur <= 0 || s.duration <= o.maxDur * 1000L) && isListed(s.path, o.onlyFolders, blacklist)
         }
         val albums = songs.groupBy { it.albumId }.map { (id, list) ->
             val sorted = list.sortedWith(compareBy<Song> { it.discNumber }.thenBy { it.trackNumber }.thenBy { it.title })
@@ -197,6 +197,16 @@ class MediaRepository(
             folders = folders,
             loaded = isLoaded,
         )
+    }
+
+    companion object {
+        /** Whether a file belongs in the library: inside one of [only] (when there are any) and not in, or itself, one of [hidden]. */
+        fun isListed(path: String, only: List<String>, hidden: List<String>): Boolean =
+            (only.isEmpty() || only.any { path.isAtOrUnder(it) }) && hidden.none { path.isAtOrUnder(it) }
+
+        // Shared storage ignores case, so the same folder can be spelled in two ways
+        private fun String.isAtOrUnder(folder: String): Boolean =
+            startsWith(folder, ignoreCase = true) && (length == folder.length || this[folder.length] == '/')
     }
 
     /** Deletes the files (API 30+ goes through a system confirmation, see MainActivity). */

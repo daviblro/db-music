@@ -103,7 +103,7 @@ and drives the feature list below.
   LOOK & FEEL (Themes & Colors, Now playing, Customization) · CONTENT (Library, Playlists,
   Images) · PLAYBACK (Audio) · APP (Backup & restore, About). Sub-pages documented by their
   observed rows (theme Light/Dark/System, Material You, AMOLED; fade, crossfade, gapless,
-  ReplayGain; tabs/home-rows management; blacklist; multi-artist separators; backups …).
+  ReplayGain; tabs/home-rows management; blacklist, whitelist (clone addition: only these folders make up the library); multi-artist separators; backups …).
 
 ## Shell integration (observed via `dumpsys`)
 

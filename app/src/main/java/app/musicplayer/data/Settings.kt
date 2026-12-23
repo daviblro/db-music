@@ -136,6 +136,8 @@ data class AppSettings(
     val autoEqTarget: String = "NEUTRAL",
     /** Folders (SAF tree URIs, one per line) scanned for APE, WavPack and DSD files. */
     val extraFolders: List<String> = emptyList(),
+    /** Folders whose songs make up the library (whitelist); empty = every folder. */
+    val onlyFolders: List<String> = emptyList(),
 )
 
 class SettingsStore(private val context: Context, scope: CoroutineScope) {
@@ -209,6 +211,7 @@ class SettingsStore(private val context: Context, scope: CoroutineScope) {
         val autoEqEnabled = booleanPreferencesKey("autoeq_enabled")
         val autoEqTarget = stringPreferencesKey("autoeq_target")
         val extraFolders = stringPreferencesKey("extra_folders")
+        val onlyFolders = stringPreferencesKey("only_folders")
     }
 
     private val _state = MutableStateFlow(AppSettings())
@@ -296,6 +299,7 @@ class SettingsStore(private val context: Context, scope: CoroutineScope) {
             autoEqEnabled = p[K.autoEqEnabled] ?: d.autoEqEnabled,
             autoEqTarget = p[K.autoEqTarget] ?: d.autoEqTarget,
             extraFolders = p[K.extraFolders]?.split('\n')?.filter { it.isNotBlank() } ?: d.extraFolders,
+            onlyFolders = p[K.onlyFolders]?.split('\n')?.filter { it.isNotBlank() } ?: d.onlyFolders,
         )
     }
 
@@ -370,6 +374,7 @@ class SettingsStore(private val context: Context, scope: CoroutineScope) {
     fun setBackupFrequency(v: Int) = set(K.backupFreq, v)
     fun setCustomDecoder(v: Boolean) = set(K.customDecoder, v)
     fun setExtraFolders(v: List<String>) = set(K.extraFolders, v.joinToString("\n"))
+    fun setOnlyFolders(v: List<String>) = set(K.onlyFolders, v.joinToString("\n"))
     fun setAutoEqEnabled(v: Boolean) = set(K.autoEqEnabled, v)
     fun setAutoEqTarget(v: String) = set(K.autoEqTarget, v)
     fun setAutoEq(name: String, profile: String) {

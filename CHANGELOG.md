@@ -10,6 +10,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); ver
 
 ## Unreleased
 
+### Added
+
+- **Settings › Library** has a **Whitelist**: choose folders such as Music, and only songs in them and their subfolders
+  appear in your library.
+
+### Fixed
+
+- Blacklisting a folder no longer also hides other folders whose names start the same way, such as *Music 2* when you
+  blacklist *Music*.
+
 ## [0.1.15] - 2026-12-23
 
 ### Fixed

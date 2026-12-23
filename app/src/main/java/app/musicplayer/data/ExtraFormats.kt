@@ -67,6 +67,17 @@ object ExtraFormats {
         return if (volume == "primary") "/storage/emulated/0/$rel" else "/storage/$volume/$rel"
     }
 
+    /** The path of a folder chosen in the system folder picker; null when it isn't a folder on the device's storage. */
+    fun folderPath(tree: Uri): String? {
+        val docId = runCatching { DocumentsContract.getTreeDocumentId(tree) }.getOrNull() ?: return null
+        val path = when {
+            tree.authority != "com.android.externalstorage.documents" -> docId.removePrefix("raw:").takeIf { it.startsWith("/storage/") }
+            docId.startsWith("home:") -> pathFor("primary:Documents/" + docId.removePrefix("home:"))
+            else -> pathFor(docId)
+        }
+        return path?.trimEnd('/')
+    }
+
     private fun stableId(s: String): Long {
         var h = -0x340d631b7bdddcdbL  // FNV-1a 64
         for (ch in s) { h = h xor ch.code.toLong(); h *= 0x100000001b3L }

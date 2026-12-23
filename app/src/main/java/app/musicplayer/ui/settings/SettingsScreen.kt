@@ -126,7 +126,7 @@ private val SECTIONS = listOf(
         Entry(Icons.Outlined.Dashboard, "Customization", "Home tabs, details page", "customization", "tabs home rows see all"),
     ),
     "Content" to listOf(
-        Entry(Icons.Outlined.LibraryMusic, "Library", "Multiple artists and genres, Filters, navigation", "library", "blacklist separators symbols split artists genres singles duration range filter album artist"),
+        Entry(Icons.Outlined.LibraryMusic, "Library", "Multiple artists and genres, Filters, navigation", "library", "blacklist whitelist folders separators symbols split artists genres singles duration range filter album artist"),
         Entry(Icons.AutoMirrored.Filled.QueueMusic, "Playlists", "Recently added and recently played playlist duration, import and export", "playlists", "playlist export last added recently played"),
         Entry(Icons.Outlined.Image, "Images", "Enable image caching, metadata download etc", "images", "cache images mediastore artwork metadata lockscreen blur"),
     ),
@@ -180,6 +180,7 @@ fun SettingsPage(page: String) {
         "homerows" -> ReorderPage("Home rows", "Reorder and set visibility of home rows", HomeRow.entries.map { it to it.title }, App.instance.settings.state.collectAsState().value.homeRows, minSelected = 1) { App.instance.settings.setHomeRows(it) }
         "library" -> LibraryPage()
         "blacklist" -> BlacklistPage()
+        "whitelist" -> WhitelistPage()
         "playlists" -> PlaylistsPage()
         "images" -> ImagesPage()
         "audio" -> AudioPage()
@@ -386,6 +387,8 @@ private fun LibraryPage() {
             ClickRow("Symbols to split genres", "Add separators based on which genres will be split", s.genreSeparators.toList().joinToString(" ")) { editSep = false }
         }
         group("Filter") {
+            ClickRow("Whitelist", "Only show songs from the folders you choose, such as Music", if (s.onlyFolders.isEmpty()) null else "${s.onlyFolders.size}") { actions.navigate(Routes.settings("whitelist")) }
+            Divider()
             ClickRow("Blacklist", "Songs from the blacklisted folders will be hidden from your library", if (blacklist.isEmpty()) null else "${blacklist.size}") { actions.navigate(Routes.settings("blacklist")) }
             Divider()
             DurationRangeRow(s.minDurationSec, s.maxDurationSec) { min, max -> app.settings.setDurationRange(min, max) }
@@ -475,30 +478,45 @@ private fun SeparatorSheet(artists: Boolean, onDismiss: () -> Unit) {
 @Composable
 private fun BlacklistPage() {
     val app = App.instance
-    val ctx = LocalContext.current
     val list by app.db.dao().blacklist().collectAsState(initial = emptyList())
+    FolderListPage("Hidden folders", "Songs inside these paths won't appear anywhere in your library.", "No hidden folders", list,
+        onAdd = { path -> app.scope.launch { app.db.dao().addBlacklist(BlacklistEntity(path)) } },
+        onRemove = { path -> app.scope.launch { app.db.dao().removeBlacklist(path) } })
+}
+
+@Composable
+private fun WhitelistPage() {
+    val app = App.instance
+    val s by app.settings.state.collectAsState()
+    FolderListPage("Whitelist", "Only songs inside these folders and their subfolders appear in your library. Blacklisted folders stay hidden.",
+        "No folders yet, so songs from every folder are shown", s.onlyFolders,
+        onAdd = { path -> if (path !in s.onlyFolders) app.settings.setOnlyFolders(s.onlyFolders + path) },
+        onRemove = { path -> app.settings.setOnlyFolders(s.onlyFolders - path) })
+}
+
+/** A list of folders, added with the system folder picker. */
+@Composable
+private fun FolderListPage(title: String, subtitle: String, empty: String, list: List<String>, onAdd: (String) -> Unit, onRemove: (String) -> Unit) {
+    val actions = LocalActions.current
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         uri ?: return@rememberLauncherForActivityResult
-        // primary:Music/Foo -> /storage/emulated/0/Music/Foo
-        val docId = android.provider.DocumentsContract.getTreeDocumentId(uri)
-        val path = if (docId.startsWith("primary:")) "/storage/emulated/0/" + docId.removePrefix("primary:") else "/storage/" + docId.replace(':', '/')
-        app.scope.launch { app.db.dao().addBlacklist(BlacklistEntity(path.trimEnd('/'))) }
+        val path = ExtraFormats.folderPath(uri)
+        if (path == null) actions.toast("Pick a folder from the phone's storage or SD card") else onAdd(path)
     }
-    SettingsPageScaffold("Hidden folders", "Songs inside these paths won't appear anywhere in your library.") {
+    SettingsPageScaffold(title, subtitle) {
         item {
             TextButton(onClick = { picker.launch(null) }, modifier = Modifier.padding(horizontal = 13.dp)) { Text("Add folder") }
         }
-        if (list.isEmpty()) item { Text("No hidden folders", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(20.dp)) }
+        if (list.isEmpty()) item { Text(empty, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(20.dp)) }
         items(list) { path ->
             Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Outlined.Folder, null)
                 Spacer(Modifier.width(13.dp))
                 Text(path, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
-                IconButton(onClick = { app.scope.launch { app.db.dao().removeBlacklist(path) } }) { Icon(Icons.Default.Close, "Remove") }
+                IconButton(onClick = { onRemove(path) }) { Icon(Icons.Default.Close, "Remove") }
             }
         }
     }
-    @Suppress("UNUSED_VARIABLE") val unused = ctx
 }
 
 @Composable
