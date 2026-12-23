@@ -10,6 +10,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); ver
 
 ## Unreleased
 
+## [0.1.15] - 2026-12-23
+
 ### Fixed
 
 - Song, artist and album names with accents or symbols no longer show wrong characters, such as *EssÃªncia* for
@@ -231,6 +233,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); ver
 - **Settings › About › Check for updates** installs new versions from inside the app, and a *What's new* dialog
   after an update shows what changed.
 
+[0.1.15]: https://github.com/daviblro/own-music/releases/tag/v0.1.15
 [0.1.14]: https://github.com/daviblro/own-music/releases/tag/v0.1.14
 [0.1.13]: https://github.com/daviblro/own-music/releases/tag/v0.1.13
 [0.1.12]: https://github.com/daviblro/own-music/releases/tag/v0.1.12
