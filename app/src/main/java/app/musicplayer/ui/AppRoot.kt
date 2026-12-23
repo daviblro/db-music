@@ -298,6 +298,9 @@ fun AppRoot(openPlayerRequest: Int, externalUri: Uri?, shortcut: Pair<String, Lo
                 if (actions.selection.isNotEmpty() && !actions.playerExpanded) SelectionBar()
 
                 PlayerSheets()
+
+                // Added only while the drawer is open (or opening), so it comes before every other back handler
+                if (drawer.targetValue == androidx.compose.material3.DrawerValue.Open) BackHandler { scope.launch { drawer.close() } }
                 LibraryMenus()
             }
         }

@@ -21,6 +21,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); ver
 
 ### Fixed
 
+- Going back while the side menu is open now closes the menu instead of leaving the app.
 - Blacklisting a folder no longer also hides other folders whose names start the same way, such as *Music 2* when you
   blacklist *Music*.
 
