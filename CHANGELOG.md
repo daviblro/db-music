@@ -10,6 +10,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); ver
 
 ## Unreleased
 
+### Fixed
+
+- Song, artist and album names with accents or symbols no longer show wrong characters, such as *EssÃªncia* for
+  *Essência* or *Tităs* for *Titãs*. The files were fine: Android misread some of them, and the app now corrects that.
+
 ## [0.1.14] - 2026-12-22
 
 ### Added

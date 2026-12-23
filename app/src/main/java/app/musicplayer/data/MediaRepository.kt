@@ -79,7 +79,7 @@ class MediaRepository(
             // The stored settings decide which folders and songs count, so a loaded library must be based on them
             val extraFolders = settings.awaitLoaded().extraFolders
             raw.value = withContext(Dispatchers.IO) {
-                val media = runCatching { query(context.contentResolver) }.getOrDefault(emptyList())
+                val media = ScannedNames.repair(runCatching { query(context.contentResolver) }.getOrDefault(emptyList()))
                 val paths = media.mapTo(HashSet()) { it.path }
                 // Files a folder grant found that MediaStore does not already list as audio
                 val extra = runCatching { ExtraFormats.scan(context, extraFolders) }.getOrDefault(emptyList())

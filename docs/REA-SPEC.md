@@ -119,6 +119,7 @@ and drives the feature list below.
 | MusicService + MediaPlayer / native engine | Media3 ExoPlayer in a `MediaLibraryService` (Android Auto browse tree, media buttons, playback resumption) |
 | native EQ (`libaudiokit`) | `EffectsProcessor`, a Media3 `AudioProcessor` with 10/16/32 peaking bands, bass boost, surround, volume boost |
 | `libtaglib` | jaudiotagger (tag editor, embedded lyrics and covers) written back through `MediaStore.createWriteRequest`; it has no Opus support, so `OpusTags` reads the lyrics of .opus files and their tags can't be edited |
+| library names | MediaStore, whose scanner sometimes guesses a tag's encoding wrong; `ScannedNames` corrects garbled UTF-8 and checks names outside Latin-1 against the file's ID3 tag |
 | custom decoder (APE, WV, DSD) | `libaudiodecoders` (vendored WavPack and Monkey's Audio SDK, own DSD decimator) behind a Media3 extractor; files come from SAF "Extra formats folders" |
 | AutoEq | AutoEq parametric profiles from the AutoEq GitHub repository, applied as biquads before the EQ |
 | tag/cover download | MusicBrainz, Deezer and iTunes search; MusicBrainz Cover Art Archive |
