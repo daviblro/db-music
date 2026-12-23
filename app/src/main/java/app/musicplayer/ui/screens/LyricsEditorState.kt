@@ -122,6 +122,9 @@ class LyricsEditorState : ViewModel() {
 
     fun setTime(id: Long, positionMs: Long) = edit("stamp $id", doc.update(id) { it.at(doc.stampFor(positionMs)) })
 
+    /** Like [setTime], with the lines below moving along. */
+    fun shiftFrom(id: Long, positionMs: Long) = edit("shift $id", doc.shiftFrom(id, doc.stampFor(positionMs)))
+
     /** Times the target line and moves on to the next one with words. */
     fun stamp(positionMs: Long) {
         val line = stampTarget ?: return

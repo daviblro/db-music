@@ -16,6 +16,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -56,6 +57,7 @@ import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.KeyboardDoubleArrowDown
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
@@ -70,6 +72,7 @@ import androidx.compose.material.icons.outlined.MyLocation
 import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material.icons.outlined.TravelExplore
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -108,6 +111,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -166,6 +170,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 private val mono = TextStyle(fontFamily = MonoFamily, fontFeatureSettings = "tnum")
 
@@ -193,6 +198,12 @@ private class EditorPlayer(private val app: App, private val s: LyricsEditorStat
             app.player.state.value.isPlaying -> app.player.togglePlay()
             else -> { if (at != now) app.player.seekTo(at); app.player.togglePlay() }
         }
+    }
+
+    /** Plays from [ms], also when paused. */
+    fun playFrom(ms: Long) {
+        seek(ms)
+        if (!isCurrent || !app.player.state.value.isPlaying) toggle()
     }
 
     fun seek(ms: Long) {
@@ -514,8 +525,16 @@ private fun TimingList(s: LyricsEditorState, player: EditorPlayer, pos: MutableL
         if (target < 0) return@LaunchedEffect
         val picked = if (s.trayOpen) doc.lines.indexOfFirst { it.id == s.selected } else -1
         // Don't scroll away the line whose tools are open
-        if (picked in 0 until target - 1) { follow = false; return@LaunchedEffect }
+        if (picked >= 0 && picked !in target - 1..target + 1) { follow = false; return@LaunchedEffect }
         list.glideTo(target + 1)
+    }
+    // Opened tools scroll up clear of the dock and the Follow button, as they unfold
+    val clear = with(LocalDensity.current) { 64.dp.roundToPx() }
+    LaunchedEffect(s.selected, s.trayOpen) {
+        if (s.trayOpen) withTimeoutOrNull(500) {
+            snapshotFlow { list.layoutInfo.run { visibleItemsInfo.firstOrNull { it.key == s.selected }?.let { it.offset + it.size + clear - viewportEndOffset } ?: 0 } }
+                .collect { if (it > 0) list.scrollBy(it.toFloat()) }
+        }
     }
 
     Box(Modifier.fillMaxSize()) {
@@ -538,13 +557,18 @@ private fun TimingList(s: LyricsEditorState, player: EditorPlayer, pos: MutableL
                 LineRow(
                     line, at, clamped = line.timeMs != null && line.timeMs + doc.offsetMs < 0, showTime = s.showTimes,
                     active = line.id == activeId, past = at != null && at < activeAt, selected = line.id == s.selected,
-                    onClick = {
-                        s.select(line.id)
-                        at?.let(player::seek)
-                    },
+                    // Playback stays where it is, so the line can be set to that moment
+                    onClick = { s.select(line.id) },
                     onStamp = { haptics.performHapticFeedback(HapticFeedbackType.LongPress); s.setTime(line.id, player.now) },
                 ) {
-                    LineTools(line, s, onNow = { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove); s.setTime(line.id, player.now) }, onEdit = { below -> editing = line to below })
+                    LineTools(
+                        line, s, pos,
+                        onNow = { following ->
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            if (following) s.shiftFrom(line.id, player.now) else s.setTime(line.id, player.now)
+                        },
+                        onPlay = { at?.let(player::playFrom) }, onEdit = { below -> editing = line to below },
+                    )
                 }
             }
         }
@@ -624,29 +648,49 @@ private fun LineRow(
 }
 
 @Composable
-private fun LineTools(line: EditLine, s: LyricsEditorState, onNow: () -> Unit, onEdit: (below: Boolean) -> Unit) {
+private fun LineTools(
+    line: EditLine, s: LyricsEditorState, pos: MutableLongState, onNow: (following: Boolean) -> Unit, onPlay: () -> Unit, onEdit: (below: Boolean) -> Unit,
+) {
     var menu by remember { mutableStateOf(false) }
     AnimatedVisibility(s.trayOpen) {
-        Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 4.dp, bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Surface(onClick = onNow, shape = CircleShape, color = MaterialTheme.colorScheme.primaryContainer, modifier = Modifier.height(40.dp)) {
-                Row(Modifier.padding(start = 10.dp, end = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Outlined.Timer, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Now", style = MaterialTheme.typography.labelLarge)
-                }
+        Column(Modifier.fillMaxWidth().padding(start = 8.dp, end = 4.dp, bottom = 6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            PositionLabel(pos)
+            Row(Modifier.fillMaxWidth().padding(end = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                NowButton("This line", Icons.Outlined.Timer, true, Modifier.weight(1f)) { onNow(false) }
+                NowButton("This + all after", Icons.Default.KeyboardDoubleArrowDown, line.timeMs != null, Modifier.weight(1.35f)) { onNow(true) }
             }
-            HoldButton("0.1 seconds earlier", line.timeMs != null, onStep = { s.nudge(line.id, -100L) }) { Text("−0.1s", style = mono.copy(fontSize = 13.sp)) }
-            HoldButton("0.1 seconds later", line.timeMs != null, onStep = { s.nudge(line.id, 100L) }) { Text("+0.1s", style = mono.copy(fontSize = 13.sp)) }
-            Spacer(Modifier.weight(1f))
-            IconButton(onClick = { onEdit(false) }, modifier = Modifier.size(40.dp)) { Icon(Icons.Outlined.Edit, "Edit line", Modifier.size(20.dp)) }
-            Box {
-                IconButton(onClick = { menu = true }, modifier = Modifier.size(40.dp)) { Icon(Icons.Default.MoreVert, "Line options", Modifier.size(20.dp)) }
-                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    DropdownMenuItem(text = { Text("Insert line below") }, onClick = { menu = false; onEdit(true) })
-                    DropdownMenuItem(text = { Text("Clear time") }, enabled = line.timeMs != null, onClick = { menu = false; s.clearTime(line.id) })
-                    DropdownMenuItem(text = { Text("Delete line") }, onClick = { menu = false; s.delete(line) })
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                HoldButton("0.1 seconds earlier", line.timeMs != null, onStep = { s.nudge(line.id, -100L) }) { Text("−0.1s", style = mono.copy(fontSize = 13.sp)) }
+                HoldButton("0.1 seconds later", line.timeMs != null, onStep = { s.nudge(line.id, 100L) }) { Text("+0.1s", style = mono.copy(fontSize = 13.sp)) }
+                Spacer(Modifier.weight(1f))
+                IconButton(onClick = onPlay, enabled = line.timeMs != null, modifier = Modifier.size(40.dp)) { Icon(Icons.Default.PlayArrow, "Play from this line", Modifier.size(22.dp)) }
+                IconButton(onClick = { onEdit(false) }, modifier = Modifier.size(40.dp)) { Icon(Icons.Outlined.Edit, "Edit line", Modifier.size(20.dp)) }
+                Box {
+                    IconButton(onClick = { menu = true }, modifier = Modifier.size(40.dp)) { Icon(Icons.Default.MoreVert, "Line options", Modifier.size(20.dp)) }
+                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                        DropdownMenuItem(text = { Text("Insert line below") }, onClick = { menu = false; onEdit(true) })
+                        DropdownMenuItem(text = { Text("Clear time") }, enabled = line.timeMs != null, onClick = { menu = false; s.clearTime(line.id) })
+                        DropdownMenuItem(text = { Text("Delete line") }, onClick = { menu = false; s.delete(line) })
+                    }
                 }
             }
         }
     }
+}
+
+/** On its own, so that only this text is redrawn while the song plays. */
+@Composable
+private fun PositionLabel(pos: MutableLongState) = Text(
+    "MOVE TO ${clock(pos.longValue)}", style = mono.copy(fontSize = 11.sp, letterSpacing = 1.2.sp),
+    color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(start = 4.dp),
+)
+
+@Composable
+private fun NowButton(label: String, icon: ImageVector, enabled: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    FilledTonalButton(
+        onClick = onClick, enabled = enabled, contentPadding = PaddingValues(horizontal = 10.dp), modifier = modifier.height(40.dp),
+        colors = ButtonDefaults.filledTonalButtonColors(containerColor = MaterialTheme.colorScheme.primaryContainer, contentColor = MaterialTheme.colorScheme.onPrimaryContainer),
+    ) { Icon(icon, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) }
 }
 
 /** A button that repeats while held, faster after a while. [onStep] gets how many steps to take at once. */

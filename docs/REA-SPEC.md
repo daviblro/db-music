@@ -76,10 +76,11 @@ and drives the feature list below.
 * **Edit lyrics** (clone's own design): no mini player; a dock with offset, seek bar, −3 s / play / +3 s and Stamp, which
   shrinks to one row above the keyboard. Two views of the same text: *Timing* (*Lines* while plain) and *Raw*.
   - Timing: a row per line, the playing one highlighted and kept a third of the way down; dragging the list stops that
-    until **Follow** or Play. Tapping a row seeks to it and opens its tools: Now, −0.1 s / +0.1 s, edit, insert below,
-    clear time, delete. Long-pressing a time sets it to now. Repeated timestamps become separate lines.
+    until **Follow** or Play. Tapping a row opens its tools without seeking: move to the current position (*This line*, or
+    *This + all after*, which moves the timed lines below by as much), −0.1 s / +0.1 s, play from the line, edit, insert
+    below, clear time, delete. Long-pressing a time sets that line to now. Repeated timestamps become separate lines.
   - Stamp times the picked line, else the first without a time, and moves to the next line with words.
-  - Word times are only shown in Raw. They move with their line (Now, ±0.1 s, Stamp, Time) and go with Clear time. When a
+  - Word times are only shown in Raw. They move with their line (This line, This + all after, ±0.1 s, Stamp, Time) and go with Clear time. When a
     line's text is edited, unchanged words keep their times, and so do changed ones if there are as many as before.
   - Offset: ±100 ms steps (hold to repeat), ±30 s, tap the value to type it. + shows lines later. Saved as the LRC
     `[offset:]` tag, whose sign is the opposite; line times never change, and times below zero are held at 00:00.

@@ -10,6 +10,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); ver
 
 ## Unreleased
 
+### Added
+
+- **Edit lyrics:** move a line and everything after it to the current moment of the song in one tap. Find where the
+  singing starts, tap the first line, then **This + all after**, and the rest of the lyrics follow.
+
+### Changed
+
+- **Edit lyrics:** tapping a line no longer jumps the song to it, so you can set the line to the moment you are at. Use
+  the new play button under the line to play from there.
+
 ## [0.1.16] - 2026-12-23
 
 ### Added

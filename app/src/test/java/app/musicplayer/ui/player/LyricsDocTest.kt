@@ -40,6 +40,15 @@ class LyricsDocTest {
         assertEquals(0L, doc.stampFor(50))
     }
 
+    @Test fun movingALineTakesTheOnesBelowAlong() {
+        val doc = LyricsDoc.parse("[00:05.00] a\n\n[00:08.00]<00:08.00>b <00:08.50>c\n[00:12.00] d")
+        assertEquals("[00:07.50] a\n\n[00:10.50]<00:10.50>b <00:11.00>c\n[00:14.50] d", doc.shiftFrom(0, 7500).toLrc())
+        assertEquals("[00:05.00] a\n\n[00:07.00]<00:07.00>b <00:07.50>c\n[00:11.00] d", doc.shiftFrom(2, 7000).toLrc())
+        assertEquals(doc, doc.shiftFrom(1, 7000))
+        val late = doc.copy(offsetMs = 200)
+        assertEquals(listOf(10_000L, null, 13_000L, 17_000L), late.shiftFrom(0, late.stampFor(10_000)).let { d -> d.lines.map(d::shownAt) })
+    }
+
     @Test fun repeatedTimestampsBecomeSeparateLines() =
         assertEquals("[00:12.00] Chorus\n[00:30.00] Verse\n[01:05.00] Chorus", LyricsDoc.parse("[00:12.00][01:05.00] Chorus\n[00:30.00] Verse").toLrc())
 

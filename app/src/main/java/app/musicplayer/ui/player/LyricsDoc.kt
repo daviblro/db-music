@@ -56,6 +56,13 @@ data class LyricsDoc(val headers: List<String> = emptyList(), val offsetMs: Long
 
     fun update(id: Long, change: (EditLine) -> EditLine) = copy(lines = lines.map { if (it.id == id) change(it) else it })
 
+    /** Moves the line [id] to [ms], and every line below it by as much. */
+    fun shiftFrom(id: Long, ms: Long): LyricsDoc {
+        val from = lines.indexOfFirst { it.id == id }
+        val by = ms - (lines.getOrNull(from)?.timeMs ?: return this)
+        return copy(lines = lines.mapIndexed { i, l -> if (i < from || l.timeMs == null) l else l.at((l.timeMs + by).coerceAtLeast(0)) })
+    }
+
     /** The next line with words after [id], or null. */
     fun nextTextLine(id: Long): EditLine? = lines.dropWhile { it.id != id }.drop(1).firstOrNull { it.text.isNotBlank() }
 
