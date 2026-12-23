@@ -11,6 +11,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -48,14 +49,39 @@ class PlaylistRepository(
     /**
      * Keeps the songs still in the folder in their current order, drops the ones that left it and
      * appends new ones (by file path). Songs added by hand from elsewhere are not kept: the folder decides.
+     * Returns whether anything changed.
      */
-    private suspend fun syncFolder(link: PlaylistFolderEntity, lib: Library) = syncLock.withLock {
+    private suspend fun syncFolder(link: PlaylistFolderEntity, lib: Library): Boolean = syncLock.withLock {
         val inFolder = lib.songs.filter { inFolder(it, link.path, link.subfolders) }.sortedBy { it.path.lowercase() }
         val ids = inFolder.mapTo(LinkedHashSet()) { it.id }
         val current = dao.playlistSongIds(link.playlistId)
         val kept = current.filter { it in ids }.distinct()
         val target = kept + inFolder.map { it.id }.filterNot { it in kept.toSet() }
         if (target != current) setSongs(link.playlistId, target)
+        target != current
+    }
+
+    /** What turning a folder into a playlist does: updates [playlistId], or creates [name] when it is null. */
+    data class FolderPlan(val path: String, val name: String, val playlistId: Long?, val subfolders: Boolean)
+
+    data class FolderResult(val created: Int, val updated: Int, val unchanged: Int)
+
+    private val turnLock = Mutex()
+
+    /** Turns each folder (with its subfolders) into a playlist that follows it. See [planFolders] for which playlists are reused. */
+    suspend fun turnIntoPlaylists(paths: List<String>, lib: Library): FolderResult = turnLock.withLock {
+        val links = dao.playlistFolders().first().associateBy { it.playlistId }
+        val existing = dao.allPlaylists().map { p -> Playlist(p.id, p.name, emptyList(), p.created, links[p.id]?.path, links[p.id]?.subfolders ?: true) }
+        var created = 0; var updated = 0; var unchanged = 0
+        planFolders(paths, existing, lib).forEach { plan ->
+            val id = plan.playlistId ?: create(plan.name)
+            val link = PlaylistFolderEntity(id, plan.path, plan.subfolders)
+            val linked = links[id] == link
+            val changed = syncFolder(link, lib)
+            if (!linked) dao.setPlaylistFolder(link)
+            when { plan.playlistId == null -> created++; changed || !linked -> updated++; else -> unchanged++ }
+        }
+        FolderResult(created, updated, unchanged)
     }
 
     /** Makes the playlist follow [path]; its songs become the folder's songs right away. */
@@ -69,6 +95,39 @@ class PlaylistRepository(
     companion object {
         fun inFolder(s: Song, path: String, subfolders: Boolean): Boolean =
             s.folder == path || (subfolders && s.folder.startsWith("$path/"))
+
+        fun folderName(path: String): String =
+            if (path == "/storage/emulated/0") "Internal storage" else path.substringAfterLast('/')
+
+        /**
+         * Which playlist each folder becomes: the one already following it, else one with the folder's name, else a
+         * new one. A playlist of the same name that follows another folder still holding songs is left alone, and the
+         * new one gets the parent folder in its name ("Live (Artist)").
+         */
+        fun planFolders(paths: List<String>, playlists: List<Playlist>, lib: Library): List<FolderPlan> {
+            val used = HashSet<Long>()
+            val names = playlists.mapTo(HashSet()) { it.name.trim().lowercase() }
+            fun inUse(p: Playlist) = p.folder != null && (p.folder in paths || lib.songs.any { inFolder(it, p.folder, p.subfolders) })
+            return paths.map { it.trimEnd('/') }.distinct().map { path ->
+                val name = folderName(path)
+                val same = playlists.filter { it.id !in used && it.name.trim().equals(name, true) && !inUse(it) }
+                val reuse = playlists.firstOrNull { it.folder == path } ?: same.firstOrNull { it.folder == null } ?: same.firstOrNull()
+                if (reuse != null) {
+                    used += reuse.id
+                    FolderPlan(path, reuse.name, reuse.id, if (reuse.folder == path) reuse.subfolders else true)
+                } else {
+                    val withParent = "$name (${folderName(path.substringBeforeLast('/'))})"
+                    val free = (sequenceOf(name, withParent) + generateSequence(2) { it + 1 }.map { "$withParent $it" }).first { it.lowercase() !in names }
+                    names += free.lowercase()
+                    FolderPlan(path, free, null, true)
+                }
+            }
+        }
+
+        /** Playlists that would lose songs from outside the folder they are about to follow. */
+        fun losingSongs(plans: List<FolderPlan>, playlists: List<Playlist>): List<Playlist> = plans.mapNotNull { plan ->
+            playlists.firstOrNull { it.id == plan.playlistId }?.takeIf { p -> p.songs.any { !inFolder(it, plan.path, plan.subfolders) } }
+        }
 
         /** Every folder holding songs, plus their parents (for "include subfolders"), under the storage roots. */
         fun folderChoices(lib: Library): List<String> {

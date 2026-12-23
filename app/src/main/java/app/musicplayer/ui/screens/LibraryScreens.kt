@@ -1,7 +1,10 @@
 package app.musicplayer.ui.screens
 
 import app.musicplayer.ui.player.QueueList
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -39,6 +42,9 @@ import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Album
 import androidx.compose.material.icons.filled.Category
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderSpecial
 import androidx.compose.material.icons.filled.Groups
@@ -47,17 +53,22 @@ import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.outlined.FileOpen
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -66,6 +77,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -77,6 +89,7 @@ import androidx.compose.foundation.layout.Arrangement
 import app.musicplayer.data.db.BlacklistEntity
 import app.musicplayer.App
 import app.musicplayer.data.Insights
+import app.musicplayer.data.PlaylistRepository
 import app.musicplayer.data.SortKey
 import app.musicplayer.data.Song
 import app.musicplayer.data.sortedAlbums
@@ -170,6 +183,7 @@ fun FoldersScreen() = FileExplorer(null)
 fun FolderScreen(path: String) = FileExplorer(path)
 
 /** Folder browser: starts at the home directory (or the deepest folder shared by the whole library) and walks the tree. */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun FileExplorer(start: String?) {
     val app = App.instance
@@ -201,6 +215,20 @@ private fun FileExplorer(start: String?) {
     val all = under(current).flatMap { it.songs }
     fun songsIn(dir: String) = under(dir).flatMap { it.songs }
     fun blacklist(dir: String) { app.scope.launch { app.db.dao().addBlacklist(BlacklistEntity(dir)) } }
+    // Long-pressing a folder starts selecting; opening another folder ends it.
+    var picked by rememberSaveable(current) { mutableStateOf(emptyList<String>()) }
+    val selected = picked.filter { it in children }
+    val selecting = selected.isNotEmpty()
+    fun toggle(dir: String) { actions.selection.clear(); picked = if (dir in selected) selected - dir else selected + dir }
+    LaunchedEffect(actions.selection.isNotEmpty()) { if (actions.selection.isNotEmpty()) picked = emptyList() }
+    androidx.activity.compose.BackHandler(enabled = selecting) { picked = emptyList() }
+    var confirmTurn by remember { mutableStateOf<List<String>?>(null) }
+    fun turn(dirs: List<String>) {
+        picked = emptyList()
+        app.scope.launch { actions.toast(turnedMessage(app.playlists.turnIntoPlaylists(dirs, lib))) }
+    }
+    fun losing(dirs: List<String>) = app.playlists.playlists.value.let { all -> PlaylistRepository.losingSongs(PlaylistRepository.planFolders(dirs, all, lib), all) }
+    fun askTurn(dirs: List<String>) { if (losing(dirs).isEmpty()) turn(dirs) else confirmTurn = dirs }
     val subtitle = when {
         songs.isNotEmpty() -> "${songs.size} ${if (songs.size == 1) "Song" else "Songs"}"
         children.isNotEmpty() -> "${children.size} ${if (children.size == 1) "folder" else "folders"}"
@@ -208,7 +236,12 @@ private fun FileExplorer(start: String?) {
     }
     Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize()) {
-        SimpleTopBar("Files", subtitle, actionsContent = {
+        if (selecting) FolderSelectionBar(selected.size, onClear = { picked = emptyList() }, onSelectAll = { picked = children }, items = listOf(
+            "Play next" to { val list = selected.flatMap(::songsIn); app.player.playNext(list); actions.toast("Added ${list.size} songs to the playing queue."); picked = emptyList() },
+            "Add to queue" to { val list = selected.flatMap(::songsIn); app.player.addToQueue(list); actions.toast("Added ${list.size} songs to the playing queue."); picked = emptyList() },
+            "Add to playlist" to { actions.addToPlaylist = selected.flatMap(::songsIn); picked = emptyList() },
+            "Blacklist" to { selected.forEach(::blacklist); picked = emptyList() },
+        )) else SimpleTopBar("Files", subtitle, actionsContent = {
             IconButton(onClick = { prefs.edit().putString("home", current).apply(); actions.toast("Home directory set") }) { FolderHomeIcon() }
             Box {
                 IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "More options") }
@@ -216,6 +249,8 @@ private fun FileExplorer(start: String?) {
                     DropdownMenuItem(text = { Text("Play next") }, onClick = { menu = false; app.player.playNext(all); actions.toast("Added ${all.size} songs to the playing queue.") })
                     DropdownMenuItem(text = { Text("Add to queue") }, onClick = { menu = false; app.player.addToQueue(all); actions.toast("Added ${all.size} songs to the playing queue.") })
                     DropdownMenuItem(text = { Text("Add to playlist") }, onClick = { menu = false; actions.addToPlaylist = all })
+                    if (all.isNotEmpty()) DropdownMenuItem(text = { Text("Turn into playlist") }, onClick = { menu = false; askTurn(listOf(current)) })
+                    if (children.isNotEmpty()) DropdownMenuItem(text = { Text("Select all folders") }, onClick = { menu = false; actions.selection.clear(); picked = children })
                     DropdownMenuItem(text = { Text("Blacklist") }, onClick = {
                         menu = false
                         blacklist(current)
@@ -249,25 +284,55 @@ private fun FileExplorer(start: String?) {
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 8.dp, bottom = 96.dp)) {
             items(children, key = { "d:$it" }) { dir ->
                 val n = under(dir).sumOf { it.songs.size }
-                Row(Modifier.fillMaxWidth().height(76.dp).clickable { current = dir }.padding(start = 19.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.Folder, null, Modifier.size(46.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f))
+                val on = dir in selected
+                Row(
+                    Modifier.fillMaxWidth()
+                        .background(if (on) MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f) else Color.Transparent)
+                        .combinedClickable(onClick = { if (selecting) toggle(dir) else current = dir }, onLongClick = { toggle(dir) })
+                        .height(76.dp).padding(start = 19.dp, end = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(Modifier.size(46.dp), contentAlignment = Alignment.Center) {
+                        if (on) Icon(Icons.Default.CheckCircle, "Selected", Modifier.size(34.dp), tint = MaterialTheme.colorScheme.primary)
+                        else Icon(Icons.Default.Folder, null, Modifier.size(46.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f))
+                    }
                     Spacer(Modifier.width(16.dp))
                     Column(Modifier.weight(1f)) {
                         Text(dir.substringAfterLast('/'), style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp, letterSpacing = 0.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text("$n ${if (n == 1) "Song" else "Songs"}", style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp), color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    IconButton(onClick = { folderMenu = dir }) { Icon(Icons.Default.MoreVert, "More options", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    if (!selecting) IconButton(onClick = { folderMenu = dir }) { Icon(Icons.Default.MoreVert, "More options", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
                 }
             }
             itemsIndexed(songs, key = { _, it -> it.id }) { i, s -> SongRow(s, pool = songs, onClick = { app.player.play(songs, i) }) }
             if (children.isEmpty() && songs.isEmpty()) item { EmptyState(Icons.Default.Folder, "No content here") }
         }
     }
-        if (all.isNotEmpty()) FloatingActionButton(
+        val turnLabel = if (selected.size == 1) "Turn into playlist" else "Turn into ${selected.size} playlists"
+        if (selecting) ExtendedFloatingActionButton(
+            onClick = { askTurn(selected) },
+            icon = { Icon(Icons.AutoMirrored.Filled.QueueMusic, turnLabel) }, // the button hides its text from screen readers
+            text = { Text(turnLabel) },
+            containerColor = MaterialTheme.colorScheme.primaryContainer,
+            modifier = Modifier.align(Alignment.BottomEnd).padding(20.dp),
+        ) else if (all.isNotEmpty()) FloatingActionButton(
             onClick = { app.player.play(all) },
             containerColor = MaterialTheme.colorScheme.primaryContainer, shape = CircleShape,
             modifier = Modifier.align(Alignment.BottomEnd).padding(20.dp).size(64.dp),
         ) { Icon(Icons.Default.PlayArrow, "Play", Modifier.size(30.dp)) }
+    }
+    confirmTurn?.let { dirs ->
+        val names = losing(dirs).map { it.name }
+        AlertDialog(
+            onDismissRequest = { confirmTurn = null },
+            title = { Text(if (names.size == 1) "Update ${names[0]}?" else "Update ${names.size} playlists?") },
+            text = {
+                Text((if (names.size == 1) "This playlist has songs that aren't in the folder." else "These playlists have songs that aren't in their folders: ${names.joinToString()}.") +
+                    " They will be removed from the playlist, and it will follow the folder from now on. No files are deleted.")
+            },
+            confirmButton = { TextButton(onClick = { confirmTurn = null; turn(dirs) }) { Text("Update") } },
+            dismissButton = { TextButton(onClick = { confirmTurn = null }) { Text("Cancel") } },
+        )
     }
     folderMenu?.let { dir ->
         val list = songsIn(dir)
@@ -287,11 +352,39 @@ private fun FileExplorer(start: String?) {
                     MenuItem(Icons.Outlined.Redo, "Play next") { app.player.playNext(list); actions.toast("Added ${list.size} songs to the playing queue.") },
                     MenuItem(Icons.Outlined.AddBox, "Add to queue") { app.player.addToQueue(list); actions.toast("Added ${list.size} songs to the playing queue.") },
                     MenuItem(Icons.AutoMirrored.Filled.PlaylistAdd, "Add to playlist") { actions.addToPlaylist = list },
+                    MenuItem(Icons.AutoMirrored.Filled.QueueMusic, "Turn into playlist") { askTurn(listOf(dir)) },
                     MenuItem(Icons.Default.PushPin, "Pin to home") { app.scope.launch { app.db.dao().pin(PinnedEntity("folder", dir)) }; actions.toast("Pinned to home") },
                 ),
                 listOf(MenuItem(Icons.Outlined.FolderOff, "Blacklist") { blacklist(dir) }),
             ),
         )
+    }
+}
+
+/** "Playlist created", or "3 playlists created, 1 updated, 2 already up to date". */
+private fun turnedMessage(r: PlaylistRepository.FolderResult): String {
+    val total = r.created + r.updated + r.unchanged
+    if (total == 1) return when { r.created == 1 -> "Playlist created"; r.updated == 1 -> "Playlist updated"; else -> "Playlist already up to date" }
+    val parts = listOf(r.created to "created", r.updated to "updated", r.unchanged to "already up to date").filter { it.first > 0 }
+    return parts.mapIndexed { i, (n, what) -> if (i == 0) "$n ${if (n == 1) "playlist" else "playlists"} $what" else "$n $what" }.joinToString()
+}
+
+/** Replaces the top bar while folders are selected. */
+@Composable
+private fun FolderSelectionBar(count: Int, onClear: () -> Unit, onSelectAll: () -> Unit, items: List<Pair<String, () -> Unit>>) {
+    var menu by remember { mutableStateOf(false) }
+    Surface(color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
+        Row(Modifier.statusBarsPadding().height(64.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onClear) { Icon(Icons.Default.Close, "Clear selection", tint = MaterialTheme.colorScheme.primary) }
+            Text("$count selected", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary, modifier = Modifier.weight(1f).padding(start = 8.dp))
+            IconButton(onClick = onSelectAll) { Icon(Icons.Default.SelectAll, "Select all", tint = MaterialTheme.colorScheme.primary) }
+            Box {
+                IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "More options") }
+                DropdownMenu(menu, { menu = false }) {
+                    items.forEach { (label, onClick) -> DropdownMenuItem(text = { Text(label) }, onClick = { menu = false; onClick() }) }
+                }
+            }
+        }
     }
 }
 

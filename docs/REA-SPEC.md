@@ -47,6 +47,7 @@ and drives the feature list below.
   to copy the songs once instead; or "Follow a folder" / "Stop following folder" in its menu; optional
   subfolders). On every library rescan the songs still in
   the folder keep their order, ones that left are dropped and new ones are appended by path.
+  "Turn into playlist" in the folder browser does this in one step for one or many folders (see Folders).
 * **Song menu (bottom sheet)**: header (art, title, "artist · album", heart) then grouped
   cards: [Play next, Add to queue, Add to playlist, Pin to home] [Go to album, Go to artist,
   Go to album artist, Go to folder] [Tag editor, Edit lyrics] [Blacklist, Details, Share,
@@ -93,6 +94,10 @@ and drives the feature list below.
   genre), Play all + shuffle + pin, Songs, Albums.
 * **Folders**: file browser titled "Files" (N Songs), breadcrumb from the home directory, sub-folders
   then songs; "Set home directory" toolbar button.
+  Clone additions: long-press selects folders (Play next, Add to queue, Add to playlist, Blacklist, Select all).
+  "Turn into playlist" makes a playlist that follows the folder and its subfolders. It reuses the playlist already
+  following that folder, else one with the folder's name (asking first if that would drop songs from outside the
+  folder); if that name belongs to a playlist following another folder, the new one is named "Folder (Parent)".
 * **Listening stats**: Week/Month/All time segmented; total listening card; streak card;
   top artist card; "When you listen" heatmap (days × Night/Early/Morn/Midday/Eve/Late);
   Top songs/albums/artists.

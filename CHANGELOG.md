@@ -12,6 +12,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); ver
 
 ### Added
 
+- **Folders › Turn into playlist** makes a playlist from a folder in one tap. The playlist follows the folder, so songs
+  you add to or remove from it show up in the playlist too. If a playlist with that name exists, it is updated instead.
+- **Folders:** long-press a folder to select several, then turn each one into its own playlist, add them to the queue or
+  a playlist, or blacklist them.
 - **Settings › Library** has a **Whitelist**: choose folders such as Music, and only songs in them and their subfolders
   appear in your library.
 
