@@ -3,6 +3,7 @@ package app.musicplayer.data
 import android.content.ContentProvider
 import android.content.ContentUris
 import android.content.ContentValues
+import android.content.Context
 import android.database.Cursor
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -12,6 +13,7 @@ import android.os.ParcelFileDescriptor
 import android.provider.MediaStore
 import java.io.File
 import java.io.FileNotFoundException
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Artwork for one song, served by [SongArtProvider] as `content://<app>.songart/song/<id>?...`.
@@ -20,7 +22,8 @@ import java.io.FileNotFoundException
  * so every untagged song in a folder would show the same picture. This uses the song's own
  * embedded picture first. The query parameters carry what the provider needs without the library
  * being loaded: `m` (modification time, so a changed file gets a new cache entry and image-cache
- * key), `a` (album id), `d` (SAF document) and `t=0` when the album tag is missing.
+ * key), `a` (album id), `c` (the album's downloaded cover, only for the image-cache key), `d` (SAF
+ * document) and `t=0` when the album tag is missing.
  */
 object SongArt {
     const val AUTHORITY_SUFFIX = ".songart"
@@ -36,6 +39,7 @@ object SongArt {
         .appendQueryParameter("m", s.dateModified.toString())
         .appendQueryParameter("a", s.albumId.toString())
         .apply {
+            CoverStore.name(s.albumId)?.let { appendQueryParameter("c", it) }
             if (s.isDocument) appendQueryParameter("d", s.docUri)
             if (!hasAlbumTag(s)) appendQueryParameter("t", "0")
         }
@@ -63,11 +67,19 @@ class SongArtProvider : ContentProvider() {
         // A cover chosen in the app for the album wins.
         albumId?.let { CoverStore.uri(it) }?.path?.let { return open(File(it)) }
 
+        val modified = uri.getQueryParameter("m")?.let { it.toLongOrNull() ?: throw FileNotFoundException(uri.toString()) } ?: 0L
+        val document = uri.getQueryParameter("d")?.let { granted(ctx, Uri.parse(it)) ?: throw FileNotFoundException(uri.toString()) }
+
         val dir = File(ctx.cacheDir, "song_art").apply { mkdirs() }
-        val key = "${id}_${uri.getQueryParameter("m") ?: "0"}"
+        // The document is part of the key: another one must not be able to take a song's place in the cache
+        val key = "${id}_$modified" + document?.let { "_" + sha256(it.toString()).take(16) }.orEmpty()
         val art = File(dir, "$key.jpg")
         val none = File(dir, "$key.none")
-        if (!art.exists() && !none.exists()) extract(uri, id, art, none)
+        if (art.exists()) art.setLastModified(System.currentTimeMillis())
+        else if (!none.exists()) {
+            extract(ctx, document ?: ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id), art, none)
+            prune(dir)
+        }
         if (art.exists()) return open(art)
 
         // No embedded picture: use the album's art, but only when the album is a real tagged album.
@@ -81,15 +93,27 @@ class SongArtProvider : ContentProvider() {
 
     private fun open(f: File) = ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY)
 
-    private fun extract(uri: Uri, id: Long, art: File, none: File) {
-        val ctx = context ?: return
-        val src = uri.getQueryParameter("d")?.let(Uri::parse)
-            ?: ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id)
-        val bytes = runCatching {
-            val r = MediaMetadataRetriever()
-            try { r.setDataSource(ctx, src); r.embeddedPicture } finally { r.release() }
-        }.getOrNull()
-        val bmp = bytes?.let { decodeScaled(it, 640) }
+    /** [d] if it is a file in a folder the user granted: any app can call this provider, and it reads with our permissions. */
+    private fun granted(ctx: Context, d: Uri): Uri? {
+        val path = d.pathSegments
+        if (d.scheme != "content" || path.size != 4 || path[0] != "tree" || path[2] != "document") return null
+        return d.takeIf {
+            ctx.contentResolver.persistedUriPermissions.any {
+                it.isReadPermission && it.uri.authority == d.authority && it.uri.pathSegments.getOrNull(1) == path[1]
+            }
+        }
+    }
+
+    private fun extract(ctx: Context, src: Uri, art: File, none: File) {
+        // A file that can't be opened just now (volume not ready, no permission yet) is not a file without a picture
+        val file = runCatching { ctx.contentResolver.openFileDescriptor(src, "r") }.getOrNull() ?: return
+        val bytes = file.use { pfd ->
+            runCatching {
+                val r = MediaMetadataRetriever()
+                try { r.setDataSource(pfd.fileDescriptor); r.embeddedPicture } finally { r.release() }
+            }.getOrNull()
+        }
+        val bmp = try { bytes?.let { decodeScaled(it, 640) } } catch (_: OutOfMemoryError) { return }
         if (bmp == null) { runCatching { none.createNewFile() }; return }
         val tmp = File(art.parentFile, "${art.name}.${Thread.currentThread().id}.tmp")
         runCatching {
@@ -97,6 +121,18 @@ class SongArtProvider : ContentProvider() {
             if (!tmp.renameTo(art)) tmp.delete()
         }.onFailure { tmp.delete() }
         bmp.recycle()
+    }
+
+    private val added = AtomicInteger()
+
+    /** Keeps the cache bounded, whoever asks for entries: the longest unused go first. */
+    private fun prune(dir: File) {
+        if (added.getAndIncrement() % 64 != 0) return
+        var bytes = 0L
+        dir.listFiles()?.map { it to it.lastModified() }?.sortedByDescending { it.second }?.forEachIndexed { i, (f, _) ->
+            bytes += f.length()
+            if (i >= MAX_FILES || bytes > MAX_BYTES) f.delete()
+        }
     }
 
     private fun decodeScaled(bytes: ByteArray, max: Int): Bitmap? {
@@ -113,4 +149,9 @@ class SongArtProvider : ContentProvider() {
     override fun insert(uri: Uri, values: ContentValues?): Uri? = null
     override fun delete(uri: Uri, s: String?, a: Array<out String>?) = 0
     override fun update(uri: Uri, v: ContentValues?, s: String?, a: Array<out String>?) = 0
+
+    private companion object {
+        const val MAX_FILES = 4000
+        const val MAX_BYTES = 128L * 1024 * 1024
+    }
 }

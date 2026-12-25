@@ -148,8 +148,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.createSavedStateHandle
+import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavBackStackEntry
 import app.musicplayer.App
 import app.musicplayer.data.Song
 import app.musicplayer.data.TagWriter
@@ -161,6 +164,8 @@ import app.musicplayer.ui.player.FullMotion
 import app.musicplayer.ui.player.Lyrics
 import app.musicplayer.ui.player.LyricsDoc
 import app.musicplayer.ui.player.ThinSeekBar
+import app.musicplayer.ui.player.decodeLyrics
+import app.musicplayer.ui.player.spokenTime
 import app.musicplayer.ui.theme.MonoFamily
 import java.util.Locale
 import kotlin.math.abs
@@ -225,7 +230,8 @@ private fun LyricsEditor(song: Song) {
     val actions = LocalActions.current
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-    val s = viewModel<LyricsEditorState>()
+    // Keyed by song: opening the editor for another song over this one reuses the navigation entry and its ViewModels
+    val s = viewModel(key = "lyrics-${song.id}") { LyricsEditorState(createSavedStateHandle()) }
     val settings by app.settings.state.collectAsState()
     val ps by app.player.state.collectAsState()
     val snackbar = remember { SnackbarHostState() }
@@ -235,16 +241,15 @@ private fun LyricsEditor(song: Song) {
     var search by remember { mutableStateOf(false) }
     var leaving by remember { mutableStateOf(false) }
     var offsetDialog by remember { mutableStateOf(false) }
-    var leaveAfterSave by remember { mutableStateOf(false) }
     val rawFocus = remember { FocusRequester() }
     var focusRaw by remember { mutableStateOf(false) }
 
-    LaunchedEffect(song.id) {
-        if (s.loaded) return@LaunchedEffect
-        val stored = app.db.dao().lyrics(song.id).first()
+    LaunchedEffect(s) {
+        if (s.loaded && s.embedded != null) return@LaunchedEffect
         val inFile = TagWriter.readLyrics(ctx, song).orEmpty()
         s.sidecar = withContext(Dispatchers.IO) { Lyrics.sidecar(song) }
-        s.load(Lyrics.choose(stored, Lyrics.best(inFile, s.sidecar)).orEmpty())
+        // Already loaded when unsaved changes were restored
+        if (!s.loaded) s.load(Lyrics.choose(app.db.dao().lyrics(song.id).first(), Lyrics.best(inFile, s.sidecar)).orEmpty())
         s.embedded = inFile
     }
     // Follows playback closely while the screen is showing
@@ -268,31 +273,48 @@ private fun LyricsEditor(song: Song) {
             if (snackbar.showSnackbar(msg, if (undo) "Undo" else null, duration = SnackbarDuration.Short) == SnackbarResult.ActionPerformed) s.undo()
         }
     }
-    fun leave() { actions.nav.popBackStack() }
-    /** Says how saving went: here, or on the previous screen when leaving. */
-    fun finish(msg: String) { if (leaveAfterSave) { actions.toast(msg); leave() } else say(msg) }
-    val embed = rememberWriteAccess(onDenied = { finish("Lyrics saved in the app only") }) {
+    val entry = LocalViewModelStoreOwner.current as? NavBackStackEntry
+    /** Whether the editor is still the screen showing: not left, nor covered by another. */
+    fun onTop() = actions.nav.currentBackStackEntry?.id == entry?.id
+    // Only once, however often it is asked for: a second pop would close the screen behind
+    fun leave() { if (onTop()) actions.nav.popBackStack() }
+    /** Says how saving went: here, or over whatever shows once the editor is gone. */
+    fun finish(msg: String) {
+        if (s.leaveAfterSave || !onTop()) actions.toast(msg) else say(msg)
+        if (s.leaveAfterSave) leave()
+    }
+    val embed = rememberWriteAccess(onDenied = { s.saving = false; finish("Lyrics saved in the app only") }) {
         app.scope.launch {
-            val text = s.text
+            // Android may have closed the app while its dialog was up: then write what was saved in the app
+            val text = if (s.loaded) s.text else app.db.dao().lyrics(song.id).first()?.text ?: return@launch
             val r = TagWriter.write(ctx, song, mapOf("Lyrics" to text))
             withContext(Dispatchers.Main) {
                 if (r.isSuccess) {
                     s.embedded = text
                     app.db.dao().saveLyrics(LyricsEntity(song.id, text, s.fileKind.ordinal))
+                    // The player may be reading the file that was just rewritten
+                    app.player.reloadIfCurrent(song.id)
                 }
+                s.saving = false
                 finish(if (r.isSuccess) "Saved and embedded in the file" else "Saved in the app, but not in the file: ${r.exceptionOrNull()?.message}")
             }
         }
     }
     fun save(thenLeave: Boolean = false) {
-        leaveAfterSave = thenLeave
+        // One write of the file at a time; changes made meanwhile stay unsaved
+        if (s.saving) { say("Still saving"); return }
+        s.leaveAfterSave = thenLeave
         val text = s.text
         val saved = LyricsEntity(song.id, text, s.fileKind.ordinal)
         app.scope.launch { app.db.dao().saveLyrics(saved) }
         s.markSaved()
         val untimed = s.doc.textLines - s.doc.timedTextLines
         when {
-            settings.embedLyrics -> embed(listOf(song))
+            settings.embedLyrics && !TagWriter.canWrite(song) -> finish("Lyrics saved in the app only: this file's format can't be edited")
+            settings.embedLyrics -> {
+                s.saving = true
+                runCatching { embed(listOf(song)) }.onFailure { s.saving = false; finish("Saved in the app, but not in the file: ${it.message}") }
+            }
             s.doc.synced && untimed > 0 -> finish("Lyrics saved. Lines without a time won't show while playing ($untimed)")
             else -> finish("Lyrics saved")
         }
@@ -321,7 +343,7 @@ private fun LyricsEditor(song: Song) {
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).imePadding()) {
         val embedPending = settings.embedLyrics && s.text.isNotBlank() && s.embedded != null && s.embedded?.trim() != s.text.trim()
         EditorTopBar(
-            song, s, showSearch = !empty, canSave = s.loaded && (s.dirty || embedPending), embed = settings.embedLyrics,
+            song, s, showSearch = !empty, canSave = s.loaded && s.embedded != null && !s.saving && (s.dirty || embedPending), embed = settings.embedLyrics,
             onBack = back, onSearch = { search = true }, onPaste = ::paste, onOpen = { picker.launch(arrayOf("*/*")) },
             onEmbed = app.settings::setEmbedLyrics, onSave = { save() },
         )
@@ -360,7 +382,7 @@ private suspend fun readTextFile(ctx: Context, uri: Uri): String? = withContext(
         ctx.contentResolver.openInputStream(uri)?.use { input ->
             val buf = ByteArray(512 * 1024 + 1); var n = 0
             while (n < buf.size) { val r = input.read(buf, n, buf.size - n); if (r < 0) break; n += r }
-            if (n == buf.size) null else buf.decodeToString(0, n).takeIf { '\u0000' !in it }
+            if (n == buf.size) null else decodeLyrics(buf, n).takeIf { '\u0000' !in it }
         }
     }.getOrNull()
 }
@@ -850,6 +872,8 @@ private fun SeekRow(player: EditorPlayer, pos: MutableLongState, duration: Long)
             onChange = { p.scrubbing = true; pos.longValue = (it * total).toLong() },
             onDone = { p.seek(pos.longValue); p.scrubbing = false },
             modifier = Modifier.weight(1f).height(36.dp),
+            track = player.song.id,
+            spoken = "${spokenTime(pos.longValue)} of ${spokenTime(duration)}",
         )
         Text(formatDuration(duration), style = style, color = color, textAlign = TextAlign.End, modifier = Modifier.width(48.dp))
     }

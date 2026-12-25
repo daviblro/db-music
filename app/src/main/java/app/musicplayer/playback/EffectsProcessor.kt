@@ -84,7 +84,7 @@ private class Biquad {
         return y
     }
 
-    fun reset() { z1.fill(0.0); z2.fill(0.0) }
+    fun keepState(old: Biquad) { old.z1.copyInto(z1); old.z2.copyInto(z2) }
 }
 
 /**
@@ -113,14 +113,18 @@ class EffectsProcessor : BaseAudioProcessor() {
         val f = EffectsParams.freqs
         val g = EffectsParams.gains
         val q = if (f.size >= 32) 4.3 else if (f.size >= 16) 2.1 else 1.41
+        // New filters go on from the old ones' state: starting from zero clicks while a band is dragged
+        val old = filters
         filters = Array(f.size) { i ->
-            Biquad().apply { peaking(fs, f[i].toDouble().coerceAtMost(fs * 0.45), q, g.getOrElse(i) { 0f }.toDouble()) }
+            Biquad().apply { if (old.size == f.size) keepState(old[i]); peaking(fs, f[i].toDouble().coerceAtMost(fs * 0.45), q, g.getOrElse(i) { 0f }.toDouble()) }
         }
         bass.lowShelf(fs, 120.0, EffectsParams.bassBoost / 1000.0 * 12.0)
         val profile = EffectsParams.correction
-        correction = profile?.filters?.map { f ->
+        val oldCorrection = correction
+        correction = profile?.filters?.mapIndexed { i, f ->
             val fc = f.fc.coerceAtMost(fs * 0.45)
             Biquad().apply {
+                if (oldCorrection.size == profile.filters.size) keepState(oldCorrection[i])
                 when (f.type) { 'L' -> lowShelf(fs, fc, f.gainDb, f.q); 'H' -> highShelf(fs, fc, f.gainDb, f.q); else -> peaking(fs, fc, f.q, f.gainDb) }
             }
         }?.toTypedArray() ?: emptyArray()
@@ -179,5 +183,6 @@ class EffectsProcessor : BaseAudioProcessor() {
         out.flip()
     }
 
-    override fun onFlush() { filters.forEach { it.reset() }; correction.forEach { it.reset() }; bass.reset(); limiterGain = 1.0 }
+    // No onFlush: the player also flushes mid-song (speed, gapless edges), where clearing the filters and the limiter is
+    // heard as a click. After a seek what is left of the old audio fades within milliseconds.
 }

@@ -1,12 +1,17 @@
 package app.musicplayer.update
 
+import android.app.Activity
+import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInstaller
 import android.os.Build
 import androidx.core.content.edit
+import app.musicplayer.App
 import app.musicplayer.BuildConfig
+import app.musicplayer.MainActivity
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -34,7 +39,8 @@ data class Release(
     val apkUrl: String,
     val apkName: String,
     val apkSize: Long,
-    val sha256: String?,
+    /** The release's SHA256SUMS.txt; the download is not installed without it. */
+    val sumsUrl: String?,
     val pageUrl: String,
     val prerelease: Boolean,
 )
@@ -62,7 +68,12 @@ object Updater {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val http = OkHttpClient.Builder().connectTimeout(20, TimeUnit.SECONDS).readTimeout(60, TimeUnit.SECONDS).build()
+    /** The one check, or download and install, that is running. */
     private var job: Job? = null
+    /** Android's confirmation of an install, waiting for the app to be on screen. */
+    private var pendingConfirm: Intent? = null
+    /** The install session whose results count: null in a new process, 0 while the next one is being prepared. */
+    @Volatile private var session: Int? = null
 
     private val _state = MutableStateFlow<UpdateState>(UpdateState.Idle)
     val state: StateFlow<UpdateState> = _state
@@ -83,41 +94,60 @@ object Updater {
     }
 
     fun check(ctx: Context, quiet: Boolean = false, onFound: (Release) -> Unit = {}) {
-        if (_state.value is UpdateState.Checking || _state.value is UpdateState.Downloading || _state.value is UpdateState.Installing) return
+        val now = _state.value
+        if (now is UpdateState.Checking || now is UpdateState.Downloading || now is UpdateState.Installing) return
+        if (quiet && (now is UpdateState.NeedsPermission || job?.isActive == true)) return
+        // A check the user asked for takes over from a quiet one
+        job?.cancel()
         val app = ctx.applicationContext
         if (!quiet) _state.value = UpdateState.Checking
         job = scope.launch {
-            val result = runCatching { withContext(Dispatchers.IO) { latest(includePrereleases(app)) } }
-            if (result.isSuccess) prefs(app).edit { putLong("last_check", System.currentTimeMillis()) }
-            result.fold(
-                onSuccess = { r ->
-                    if (r == null) { if (!quiet) _state.value = UpdateState.UpToDate else _state.value = UpdateState.Idle }
-                    else { _state.value = UpdateState.Available(r); onFound(r) }
-                },
-                onFailure = { e -> _state.value = if (quiet) UpdateState.Idle else UpdateState.Failed(e.message ?: "Couldn't check for updates") },
-            )
+            try {
+                val r = withContext(Dispatchers.IO) { latest(includePrereleases(app)) }
+                prefs(app).edit { putLong("last_check", System.currentTimeMillis()) }
+                if (r != null) { _state.value = UpdateState.Available(r); onFound(r) }
+                else _state.value = if (quiet) UpdateState.Idle else UpdateState.UpToDate
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // A quiet check that fails leaves whatever is on screen
+                if (!quiet) _state.value = UpdateState.Failed(e.message ?: "Couldn't check for updates")
+            }
         }
     }
 
+    /** A download, or an APK still being handed to Android. Waiting for Android's answer does not count. */
+    private fun busy() = _state.value is UpdateState.Downloading || (_state.value is UpdateState.Installing && job?.isActive == true)
+
     fun dismiss() {
-        if (_state.value !is UpdateState.Downloading && _state.value !is UpdateState.Installing) _state.value = UpdateState.Idle
+        if (!busy()) _state.value = UpdateState.Idle
     }
 
     /** Downloads, verifies and installs [release]. */
     fun install(ctx: Context, release: Release) {
         val app = ctx.applicationContext
+        if (busy()) return
         if (!app.packageManager.canRequestPackageInstalls()) { _state.value = UpdateState.NeedsPermission(release); return }
         job?.cancel()
+        clearConfirm(app)
+        session = 0
+        _state.value = UpdateState.Downloading(release, 0f)
         job = scope.launch {
             try {
-                _state.value = UpdateState.Downloading(release, 0f)
                 val apk = withContext(Dispatchers.IO) { download(app, release) }
                 _state.value = UpdateState.Installing(release)
                 // What's new is shown on the first start of the new version
                 prefs(app).edit { putString("pending_version", release.version); putString("pending_notes", release.notes) }
-                withContext(Dispatchers.IO) { commit(app, apk) }
+                // A silent update would cut the music off without warning: Android asks first then
+                val silent = !App.instance.player.state.value.isPlaying
+                try {
+                    withContext(Dispatchers.IO) { commit(app, apk, silent) }
+                } finally {
+                    apk.delete() // the install session has its own copy
+                }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                if (e is kotlinx.coroutines.CancellationException) throw e
                 _state.value = UpdateState.Failed(e.message ?: "The update failed", release)
             }
         }
@@ -128,9 +158,38 @@ object Updater {
         if (s is UpdateState.Downloading) { job?.cancel(); _state.value = UpdateState.Available(s.release) }
     }
 
+    /** Whether a result of install session [id] is about the latest attempt. */
+    internal fun isCurrent(id: Int) = id < 0 || session.let { it == null || it == id }
+
+    /** Android wants the user's confirmation. It can only be shown while the app is on screen, or from a notification. */
+    internal fun confirm(ctx: Context, intent: Intent) {
+        if (MainActivity.visible) {
+            runCatching { ctx.startActivity(intent) }
+        } else {
+            pendingConfirm = intent
+            notifyUpdate(ctx, CONFIRM_NOTIFICATION, "Update ready to install", "Tap to confirm", intent)
+        }
+    }
+
+    /** From MainActivity's resume: shows a confirmation that arrived while the app was not on screen. */
+    fun confirmPending(activity: Activity) {
+        val intent = pendingConfirm ?: return
+        clearConfirm(activity)
+        val id = intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1)
+        // Already answered from the notification
+        if (id >= 0 && activity.packageManager.packageInstaller.getSessionInfo(id) == null) return
+        runCatching { activity.startActivity(intent) }
+    }
+
+    private fun clearConfirm(ctx: Context) {
+        pendingConfirm = null
+        ctx.getSystemService(NotificationManager::class.java)?.cancel(CONFIRM_NOTIFICATION)
+    }
+
     /** Called by [UpdateInstallReceiver] when Android reports the install result. */
-    internal fun onInstallResult(ok: Boolean, message: String?) {
-        val r = (_state.value as? UpdateState.Installing)?.release
+    internal fun onInstallResult(ctx: Context, ok: Boolean, message: String?) {
+        clearConfirm(ctx)
+        val r = (_state.value as? UpdateState.Installing)?.release ?: return
         _state.value = if (ok) UpdateState.Idle else UpdateState.Failed(message ?: "Android didn't install the update", r)
     }
 
@@ -183,7 +242,7 @@ object Updater {
                 apkUrl = apk.second.first,
                 apkName = apk.first,
                 apkSize = apk.second.second,
-                sha256 = sums?.let { runCatching { checksumFor(it, apk.first) }.getOrNull() },
+                sumsUrl = sums,
                 pageUrl = r.optString("html_url"),
                 prerelease = pre,
             )
@@ -193,62 +252,92 @@ object Updater {
         return best?.copy(skipped = newer.filter { it.first < found }.sortedByDescending { it.first }.map { it.second })
     }
 
-    private fun checksumFor(sumsUrl: String, file: String): String? =
-        get(sumsUrl).use { it.body.string() }.lineSequence()
+    /** The hash of [file] in the text of a SHA256SUMS.txt. */
+    internal fun checksumFor(sums: String, file: String): String? =
+        sums.lineSequence()
             .map { it.trim().split(Regex("\\s+"), limit = 2) }
             .firstOrNull { it.size == 2 && it[1].removePrefix("*") == file }?.get(0)?.lowercase()
+
+    private fun expectedHash(release: Release): String {
+        val none = "This release has no checksum, so the download can't be checked."
+        val url = release.sumsUrl ?: throw IOException(none)
+        val sums = try {
+            get(url).use { it.body.string() }
+        } catch (e: IOException) {
+            throw IOException("Couldn't get the checksum for the download. Try again.", e)
+        }
+        return checksumFor(sums, release.apkName) ?: throw IOException(none)
+    }
 
     private fun get(url: String) = http.newCall(
         Request.Builder().url(url).header("Accept", "application/vnd.github+json").header("User-Agent", "OwnMusic-updater").build(),
     ).execute().also { if (!it.isSuccessful) { it.close(); throw IOException("Update server answered ${it.code}") } }
 
+    internal fun updatesDir(ctx: Context) = File(ctx.cacheDir, "updates")
+
     private suspend fun download(ctx: Context, release: Release): File {
-        val dir = File(ctx.cacheDir, "updates").apply { mkdirs() }
+        val expected = expectedHash(release)
+        kotlinx.coroutines.yield() // cancelled meanwhile: leave the next download's file alone
+        val dir = updatesDir(ctx).apply { mkdirs() }
         dir.listFiles()?.forEach { it.delete() }
-        val out = File(dir, "update.apk")
-        val digest = MessageDigest.getInstance("SHA-256")
-        get(release.apkUrl).use { resp ->
-            val total = resp.body.contentLength().takeIf { it > 0 } ?: release.apkSize
-            resp.body.byteStream().use { input ->
-                out.outputStream().use { output ->
-                    val buf = ByteArray(64 * 1024)
-                    var done = 0L
-                    var lastPost = 0L
-                    while (true) {
-                        val n = input.read(buf)
-                        if (n < 0) break
-                        output.write(buf, 0, n); digest.update(buf, 0, n); done += n
-                        if (done - lastPost > 256 * 1024 || done == total) {
-                            lastPost = done
-                            val p = if (total > 0) done.toFloat() / total else 0f
-                            withContext(Dispatchers.Main) { _state.value = UpdateState.Downloading(release, p.coerceIn(0f, 1f)) }
+        // A name of its own: a cancelled download that is still reading must not touch the next one's file
+        val out = File(dir, "update-${System.nanoTime()}.apk")
+        try {
+            val digest = MessageDigest.getInstance("SHA-256")
+            get(release.apkUrl).use { resp ->
+                val total = resp.body.contentLength().takeIf { it > 0 } ?: release.apkSize
+                resp.body.byteStream().use { input ->
+                    out.outputStream().use { output ->
+                        val buf = ByteArray(64 * 1024)
+                        var done = 0L
+                        var lastPost = 0L
+                        while (true) {
+                            val n = input.read(buf)
+                            if (n < 0) break
+                            output.write(buf, 0, n); digest.update(buf, 0, n); done += n
+                            if (done - lastPost > 256 * 1024 || done == total) {
+                                lastPost = done
+                                val p = if (total > 0) done.toFloat() / total else 0f
+                                withContext(Dispatchers.Main) { _state.value = UpdateState.Downloading(release, p.coerceIn(0f, 1f)) }
+                            }
+                            kotlinx.coroutines.yield()
                         }
-                        kotlinx.coroutines.yield()
                     }
                 }
             }
+            val hash = digest.digest().joinToString("") { "%02x".format(it) }
+            if (hash != expected) throw IOException("The download is damaged (checksum mismatch). Try again.")
+            return out
+        } catch (e: Throwable) {
+            out.delete()
+            throw e
         }
-        val hash = digest.digest().joinToString("") { "%02x".format(it) }
-        if (release.sha256 != null && hash != release.sha256) { out.delete(); throw IOException("The download is damaged (checksum mismatch). Try again.") }
-        return out
     }
 
-    private fun commit(ctx: Context, apk: File) {
+    private fun commit(ctx: Context, apk: File, silent: Boolean) {
         val installer = ctx.packageManager.packageInstaller
+        // Sessions of earlier attempts keep their copy of the APK until they are abandoned
+        installer.mySessions.forEach { runCatching { installer.abandonSession(it.sessionId) } }
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
             setAppPackageName(ctx.packageName)
             setSize(apk.length())
-            if (Build.VERSION.SDK_INT >= 31) setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
+            if (Build.VERSION.SDK_INT >= 31 && silent) setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
         }
         val id = installer.createSession(params)
-        installer.openSession(id).use { session ->
-            session.openWrite("base.apk", 0, apk.length()).use { out ->
-                apk.inputStream().use { it.copyTo(out) }
-                session.fsync(out)
+        session = id
+        try {
+            installer.openSession(id).use { s ->
+                s.openWrite("base.apk", 0, apk.length()).use { out ->
+                    apk.inputStream().use { it.copyTo(out) }
+                    s.fsync(out)
+                }
+                val intent = Intent(ctx, UpdateInstallReceiver::class.java).setAction(UpdateInstallReceiver.ACTION)
+                val pending = PendingIntent.getBroadcast(ctx, id, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE)
+                s.commit(pending.intentSender)
             }
-            val intent = Intent(ctx, UpdateInstallReceiver::class.java).setAction(UpdateInstallReceiver.ACTION)
-            val pending = PendingIntent.getBroadcast(ctx, id, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE)
-            session.commit(pending.intentSender)
+        } catch (e: Exception) {
+            runCatching { installer.abandonSession(id) }
+            throw e
         }
     }
 

@@ -91,8 +91,8 @@ builds.
 
 **Settings › About › Check for updates** (and an automatic check on start, at most once an hour) reads
 `GET /repos/<updateRepo>/releases` from the GitHub API, picks the newest non-draft release above the running version
-(pre-releases only when *Include pre-releases* is on), downloads its `.apk`, checks it against `SHA256SUMS.txt` and
-installs it with `PackageInstaller`. Android asks once for permission to install apps from this source, and confirms
+(pre-releases only when *Include pre-releases* is on), downloads its `.apk`, checks it against `SHA256SUMS.txt`
+(without that file it refuses to install) and installs it with `PackageInstaller`. Android asks once for permission to install apps from this source, and confirms
 the first update; on Android 12+ later updates install without a prompt because the app is then its own installer.
 The update pop-up shows the release body up to the `---` rule (the footer is for the release page only) and the notes
 of every version in between. After the update, a notification opens the new version, which shows the changelog once.

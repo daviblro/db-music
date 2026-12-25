@@ -12,6 +12,9 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.background
 import androidx.compose.ui.draw.clip
@@ -46,6 +49,20 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.semantics.stateDescription
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.filterNotNull
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -109,7 +126,7 @@ fun NavRow(icon: ImageVector, title: String, summary: String, onClick: () -> Uni
 
 @Composable
 fun SwitchRow(title: String, summary: String?, checked: Boolean, badge: String? = null, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth().clickable(enabled = enabled) { onChange(!checked) }.padding(horizontal = 16.dp, vertical = 17.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = onChange).padding(horizontal = 16.dp, vertical = 17.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(title, style = RowTitle)
@@ -118,7 +135,7 @@ fun SwitchRow(title: String, summary: String?, checked: Boolean, badge: String? 
             if (summary != null) Text(summary, style = RowSummary, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 3.dp))
         }
         Spacer(Modifier.width(10.dp))
-        Switch(checked, onChange, enabled = enabled)
+        Switch(checked, null, enabled = enabled)
     }
 }
 
@@ -144,7 +161,7 @@ fun ClickRow(title: String, summary: String? = null, value: String? = null, drop
 /** Row whose value is picked from a bottom sheet of option cards. */
 @Composable
 fun <T> ChoiceRow(title: String, summary: String?, options: List<Pair<T, String>>, selected: T, descriptions: Map<T, String> = emptyMap(), onSelect: (T) -> Unit) {
-    var open by remember { mutableStateOf(false) }
+    var open by rememberSaveable { mutableStateOf(false) }
     ClickRow(title, summary, options.firstOrNull { it.first == selected }?.second, dropdown = true) { open = true }
     if (open) OptionSheet(title, null, options, selected, descriptions, onDismiss = { open = false }) { onSelect(it); open = false }
 }
@@ -172,7 +189,7 @@ fun <T> OptionSheet(
                 Surface(
                     shape = RoundedCornerShape(20.dp),
                     color = if (sel) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).clip(RoundedCornerShape(20.dp)).clickable { onSelect(v) },
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).clip(RoundedCornerShape(20.dp)).selectable(selected = sel, role = Role.RadioButton) { onSelect(v) },
                 ) {
                     Row(Modifier.padding(horizontal = 18.dp, vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
@@ -212,7 +229,7 @@ fun StepSliderRow(title: String, summary: String, steps: List<Int>, labels: List
             Text(if (idx == 0) "off" else labels[idx], fontFamily = MonoFamily, color = MaterialTheme.colorScheme.primary)
         }
         Text(summary, style = RowSummary, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 3.dp))
-        StepTrack(idx, steps.size) { onChange(steps[it]) }
+        StepTrack(title, if (idx == 0) "off" else labels[idx], idx, steps.size) { onChange(steps[it]) }
         Row(Modifier.fillMaxWidth()) {
             labels.forEachIndexed { i, l ->
                 Text(l, fontFamily = MonoFamily, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f),
@@ -224,7 +241,7 @@ fun StepSliderRow(title: String, summary: String, steps: List<Int>, labels: List
 
 @Composable
 fun ColorDot(color: androidx.compose.ui.graphics.Color, selected: Boolean, label: String, onClick: () -> Unit) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable(onClick = onClick).padding(5.dp)) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.selectable(selected = selected, role = Role.RadioButton, onClick = onClick).padding(5.dp)) {
         Surface(shape = CircleShape, color = color, modifier = Modifier.size(47.dp), border = if (selected) androidx.compose.foundation.BorderStroke(2.dp, MaterialTheme.colorScheme.onSurface) else null) {}
         Text(label, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(top = 3.dp))
     }
@@ -238,13 +255,13 @@ val RowSummary = androidx.compose.ui.text.TextStyle(fontSize = 13.sp, lineHeight
 @Composable
 fun PillSegments(labels: List<String>, selected: Int, modifier: Modifier = Modifier, onSelect: (Int) -> Unit) {
     Surface(shape = RoundedCornerShape(50), color = MaterialTheme.colorScheme.surfaceContainerLowest, modifier = modifier.fillMaxWidth().height(48.dp)) {
-        Row(Modifier.padding(4.dp)) {
+        Row(Modifier.padding(4.dp).selectableGroup()) {
             labels.forEachIndexed { i, l ->
                 val sel = i == selected
                 Box(
                     Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(50))
                         .background(if (sel) MaterialTheme.colorScheme.secondaryContainer else androidx.compose.ui.graphics.Color.Transparent)
-                        .clickable { onSelect(i) },
+                        .selectable(selected = sel, role = Role.Tab) { onSelect(i) },
                     contentAlignment = Alignment.Center,
                 ) { Text(l, fontSize = 14.sp, fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Medium, color = if (sel) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface) }
             }
@@ -254,12 +271,17 @@ fun PillSegments(labels: List<String>, selected: Int, modifier: Modifier = Modif
 
 /** Thin stepped track: vertical bar thumb, dots on the stops, tap or drag to pick a stop. */
 @Composable
-private fun StepTrack(index: Int, count: Int, onPick: (Int) -> Unit) {
+private fun StepTrack(title: String, state: String, index: Int, count: Int, onPick: (Int) -> Unit) {
     val primary = MaterialTheme.colorScheme.primary
     val inactive = MaterialTheme.colorScheme.surfaceContainerHighest
     val dot = MaterialTheme.colorScheme.onSurfaceVariant
     androidx.compose.foundation.Canvas(
-        Modifier.fillMaxWidth().height(36.dp).pointerInput(count) {
+        Modifier.fillMaxWidth().height(36.dp).semantics {
+            contentDescription = title
+            stateDescription = state
+            progressBarRangeInfo = ProgressBarRangeInfo(index.toFloat(), 0f..(count - 1).toFloat(), count - 2)
+            setProgress { v -> val i = v.roundToInt().coerceIn(0, count - 1); if (i != index) onPick(i); i != index }
+        }.pointerInput(count) {
             fun pick(x: Float) = ((x / size.width) * (count - 1)).roundToInt().coerceIn(0, count - 1)
             detectTapGestures { onPick(pick(it.x)) }
         }.pointerInput(count) {
@@ -278,4 +300,35 @@ private fun StepTrack(index: Int, count: Int, onPick: (Int) -> Unit) {
         }
         drawLine(primary, Offset(tx, cy - 11.dp.toPx()), Offset(tx, cy + 11.dp.toPx()), 4.dp.toPx(), StrokeCap.Round)
     }
+}
+
+/**
+ * A slider that follows the finger and is saved on release. With [live] it is also saved while dragging, at
+ * most about ten times a second, so the change is heard. [header] gets the text for the position shown.
+ */
+@Composable
+fun SavedSlider(
+    title: String,
+    stored: Float,
+    range: ClosedFloatingPointRange<Float>,
+    shown: (Float) -> String,
+    onSave: (Float) -> Unit,
+    steps: Int = 0,
+    live: Boolean = false,
+    header: @Composable (String) -> Unit,
+) {
+    var value by remember { mutableFloatStateOf(stored) }
+    var dragging by remember { mutableStateOf(false) }
+    LaunchedEffect(stored) { if (!dragging) value = stored }
+    val save by rememberUpdatedState(onSave)
+    if (live) LaunchedEffect(Unit) {
+        snapshotFlow { value.takeIf { dragging } }.filterNotNull().collect { save(it); delay(100) }
+    }
+    val text = shown(value)
+    header(text)
+    Slider(
+        value, { dragging = true; value = it }, valueRange = range, steps = steps,
+        onValueChangeFinished = { dragging = false; save(value) },
+        modifier = Modifier.semantics { contentDescription = title; stateDescription = text },
+    )
 }

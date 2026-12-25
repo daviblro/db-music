@@ -84,6 +84,9 @@ class LocalMediaServer(private val context: Context) {
                 else if (b.isNotEmpty()) start = maxOf(0, total - b.toLong())
             }
             val length = end - start + 1
+            if (ranged && length <= 0) {
+                out.write("HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */$total\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray()); out.flush(); return
+            }
             val head = buildString {
                 append(if (ranged) "HTTP/1.1 206 Partial Content\r\n" else "HTTP/1.1 200 OK\r\n")
                 append("Content-Type: $mime\r\nAccept-Ranges: bytes\r\nContent-Length: $length\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n")

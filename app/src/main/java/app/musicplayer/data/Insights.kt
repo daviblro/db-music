@@ -2,6 +2,7 @@ package app.musicplayer.data
 
 import app.musicplayer.data.db.PlayEvent
 import java.util.Calendar
+import java.util.TimeZone
 import kotlin.random.Random
 
 /** A generated home-screen mix. */
@@ -17,7 +18,23 @@ enum class DayPart(val label: String, val short: String, val hours: IntRange) {
 }
 
 object Insights {
-    private fun hourOf(ts: Long) = Calendar.getInstance().apply { timeInMillis = ts }.get(Calendar.HOUR_OF_DAY)
+    private const val DAY_MS = 86_400_000L
+
+    /** The number of the calendar day, where the phone is, that [ts] falls on. */
+    fun localDay(ts: Long, zone: TimeZone = TimeZone.getDefault()): Long = Math.floorDiv(ts + zone.getOffset(ts), DAY_MS)
+
+    private fun hourOf(ts: Long, zone: TimeZone = TimeZone.getDefault()) = (Math.floorMod(ts + zone.getOffset(ts), DAY_MS) / 3_600_000).toInt()
+
+    /** Days in a row up to [today] (yesterday when nothing was played yet today), and the longest run ever. */
+    fun streaks(days: Set<Long>, today: Long): Pair<Int, Int> {
+        var streak = 0
+        var d = today
+        if (d !in days) d -= 1
+        while (d in days) { streak++; d-- }
+        var longest = 0; var run = 0; var last = Long.MIN_VALUE
+        days.sorted().forEach { x -> run = if (x == last + 1) run + 1 else 1; longest = maxOf(longest, run); last = x }
+        return streak to longest
+    }
 
     fun playCounts(events: List<PlayEvent>): Map<Long, Int> = events.groupingBy { it.songId }.eachCount()
 
@@ -31,14 +48,14 @@ object Insights {
         recentlyPlayed(events, lib, 500).map { it.albumId }.distinct().mapNotNull { lib.album(it) }.take(limit)
 
     fun recentArtists(events: List<PlayEvent>, lib: Library, limit: Int = 20): List<Artist> =
-        recentlyPlayed(events, lib, 500).map { it.artist }.distinct().mapNotNull { lib.artist(it) }.take(limit)
+        recentlyPlayed(events, lib, 500).flatMap { lib.artistsOf[it.id].orEmpty() }.distinctBy { it.name }.take(limit)
 
     fun topAlbums(events: List<PlayEvent>, lib: Library, limit: Int = 20): List<Pair<Album, Int>> =
         events.mapNotNull { lib.byId[it.songId] }.groupingBy { it.albumId }.eachCount().entries
             .sortedByDescending { it.value }.mapNotNull { e -> lib.album(e.key)?.let { it to e.value } }.take(limit)
 
     fun topArtists(events: List<PlayEvent>, lib: Library, limit: Int = 20): List<Pair<Artist, Int>> =
-        events.mapNotNull { lib.byId[it.songId] }.groupingBy { it.artist }.eachCount().entries
+        events.flatMap { lib.byId[it.songId]?.let { s -> lib.artistsOf[s.id] }.orEmpty() }.groupingBy { it.name }.eachCount().entries
             .sortedByDescending { it.value }.mapNotNull { e -> lib.artist(e.key)?.let { it to e.value } }.take(limit)
 
     /** Played a lot in the past, but not in the last 30 days. */
@@ -51,7 +68,7 @@ object Insights {
 
     fun mixes(events: List<PlayEvent>, lib: Library, now: Long = System.currentTimeMillis()): List<Mix> {
         if (lib.songs.isEmpty()) return emptyList()
-        val daySeed = now / 86_400_000
+        val daySeed = localDay(now)
         val rnd = Random(daySeed)
         val hour = hourOf(now)
         val part = DayPart.of(hour)
@@ -83,7 +100,7 @@ object Insights {
     /** "Daily Mix One" … "Six", seeded by your top artists (or random artists when there is no history). */
     fun dailyMixes(events: List<PlayEvent>, lib: Library, now: Long = System.currentTimeMillis()): List<Mix> {
         if (lib.songs.isEmpty()) return emptyList()
-        val daySeed = now / 86_400_000
+        val daySeed = localDay(now)
         val rnd = Random(daySeed)
         val out = mutableListOf<Mix>()
         // Daily mixes: seeded by your top artists (or random artists when there is no history).
@@ -92,7 +109,8 @@ object Insights {
         val accents = listOf(0xFF4F7A5B, 0xFF7A5B9A, 0xFF9A7A3F, 0xFF3F7A8A, 0xFF9A4F6A, 0xFF5B6A9A)
         seeds.forEachIndexed { i, a ->
             val genres = a.genres.toSet()
-            val related = lib.songs.filter { it.genre in genres && it.artist != a.name }.shuffled(Random(daySeed + i))
+            val own = a.songs.mapTo(HashSet()) { it.id }
+            val related = lib.songs.filter { it.genre in genres && it.id !in own }.shuffled(Random(daySeed + i))
             val songs = (a.songs.shuffled(Random(daySeed + i)).take(15) + related.take(15)).shuffled(Random(daySeed * 7 + i))
             if (songs.isNotEmpty()) out += Mix("daily$i", "Daily Mix\n${names[i]}", "DAILY · ${a.name.uppercase()}", Mix.Kind.DAILY, songs, accents[i])
         }
@@ -103,8 +121,8 @@ object Insights {
     fun hiddenGems(events: List<PlayEvent>, lib: Library, limit: Int = 20): List<Song> {
         val counts = playCounts(events)
         val artists = topArtists(events, lib, 15).map { it.first.name }.toSet()
-        val pool = if (artists.isEmpty()) lib.songs else lib.songs.filter { it.artist in artists }
-        return pool.filter { (counts[it.id] ?: 0) <= 1 }.shuffled(Random(System.currentTimeMillis() / 86_400_000)).take(limit)
+        val pool = if (artists.isEmpty()) lib.songs else lib.songs.filter { s -> lib.artistsOf[s.id].orEmpty().any { it.name in artists } }
+        return pool.filter { (counts[it.id] ?: 0) <= 1 }.shuffled(Random(localDay(System.currentTimeMillis()))).take(limit)
     }
 
     /** Most played over the last 30 days. */
@@ -155,22 +173,18 @@ object Insights {
             val wd = (c.get(Calendar.DAY_OF_WEEK) + 5) % 7
             heat[wd][DayPart.of(c.get(Calendar.HOUR_OF_DAY)).ordinal]++
         }
-        val days = all.map { it.timestamp / 86_400_000 }.toSortedSet()
-        var streak = 0
-        var d = now / 86_400_000
-        if (d !in days) d -= 1
-        while (d in days) { streak++; d-- }
-        var longest = 0; var run = 0; var last = Long.MIN_VALUE
-        days.forEach { x -> run = if (x == last + 1) run + 1 else 1; longest = maxOf(longest, run); last = x }
+        val zone = TimeZone.getDefault()
+        val (streak, longest) = streaks(all.mapTo(HashSet()) { localDay(it.timestamp, zone) }, localDay(now, zone))
+        val played = songs.flatMap { lib.artistsOf[it.first.id].orEmpty() }.groupingBy { it.name }.eachCount()
         return Stats(
             totalMs = ev.sumOf { it.listenedMs },
             tracks = songs.map { it.first.id }.distinct().size,
-            artists = songs.map { it.first.artist }.distinct().size,
+            artists = played.size,
             albums = songs.map { it.first.albumId }.distinct().size,
             streak = streak,
             longestStreak = longest,
             topSongs = songs.groupingBy { it.first.id }.eachCount().entries.sortedByDescending { it.value }.mapNotNull { e -> lib.byId[e.key]?.let { it to e.value } }.take(10),
-            topArtists = songs.groupingBy { it.first.artist }.eachCount().entries.sortedByDescending { it.value }.map { it.key to it.value }.take(10),
+            topArtists = played.entries.sortedByDescending { it.value }.map { it.key to it.value }.take(10),
             topAlbums = songs.groupingBy { it.first.albumId }.eachCount().entries.sortedByDescending { it.value }.mapNotNull { e -> lib.album(e.key)?.let { it to e.value } }.take(10),
             heat = heat,
             previousTotalMs = prev.sumOf { it.listenedMs },
@@ -184,7 +198,7 @@ object Insights {
                 end = maxOf(end, e.timestamp + e.listenedMs)
             }
             if (start >= 0) lengths += end - start
-            val g = songs.groupingBy { it.first.genre.ifBlank { "Unknown Genre" } }.eachCount()
+            val g = songs.map { it.first.genre.ifBlank { "Unknown Genre" } }.groupBy { it.lowercase() }.values.associate { it.first() to it.size }
             val gTotal = g.values.sum().coerceAtLeast(1)
             st.copy(
                 sessions = lengths.size,

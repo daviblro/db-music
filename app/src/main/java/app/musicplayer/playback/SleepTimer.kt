@@ -2,11 +2,15 @@ package app.musicplayer.playback
 
 import android.os.Handler
 import android.os.Looper
+import androidx.media3.common.DeviceInfo
 import androidx.media3.common.Player
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
-/** Sleep timer shared by UI and service. Stops playback at [endAt] or, optionally, after the current song. */
+/** On a Cast device the volume is the device's own: fades and ReplayGain leave it alone. */
+internal val Player.isRemote get() = deviceInfo.playbackType == DeviceInfo.PLAYBACK_TYPE_REMOTE
+
+/** Sleep timer shared by UI and service. Stops playback at [State.endAt] or, optionally, after the current song. */
 object SleepTimer {
     data class State(val endAt: Long = 0L, val finishSong: Boolean = false, val waitingForSongEnd: Boolean = false, val fadeOut: Boolean = false) {
         val active get() = endAt > 0L
@@ -18,7 +22,9 @@ object SleepTimer {
     private var player: Player? = null
 
     private const val FADE_MS = 10_000L
-    private var volumeBeforeFade = -1f
+    /** How far the timer has turned the volume down (1 = not at all). */
+    var fade = 1f
+        private set
 
     private val fire = Runnable {
         val s = _state.value
@@ -27,45 +33,43 @@ object SleepTimer {
             _state.value = s.copy(waitingForSongEnd = true)
         } else {
             player?.pause()
-            restoreVolume()
-            _state.value = State()
+            cancel()
         }
     }
 
     /** "Fade out · Last 10 sec": lowers the volume step by step before the timer fires. */
     private val fadeStep = object : Runnable {
         override fun run() {
-            val p = player ?: return
             val left = _state.value.endAt - System.currentTimeMillis()
             if (!_state.value.active || left <= 0) return
-            if (volumeBeforeFade < 0) volumeBeforeFade = p.volume
-            p.volume = volumeBeforeFade * (left.toFloat() / FADE_MS).coerceIn(0f, 1f)
+            fade = (left.toFloat() / FADE_MS).coerceIn(0f, 1f)
+            applyVolume()
             handler.postDelayed(this, 500)
         }
     }
 
+    private fun applyVolume() { player?.let { if (!it.isRemote) it.volume = ReplayGain.current * fade } }
+
     private fun restoreVolume() {
         handler.removeCallbacks(fadeStep)
-        if (volumeBeforeFade >= 0) player?.volume = volumeBeforeFade
-        volumeBeforeFade = -1f
+        if (fade < 1f) { fade = 1f; applyVolume() }
     }
 
-    fun start(player: Player, minutes: Int, finishSong: Boolean, fadeOut: Boolean = _state.value.fadeOut) {
+    fun start(player: Player, minutes: Int, finishSong: Boolean, fadeOut: Boolean = _state.value.fadeOut) = startFor(player, minutes * 60_000L, finishSong, fadeOut)
+
+    private fun startFor(player: Player, ms: Long, finishSong: Boolean, fadeOut: Boolean) {
+        cancel()
         this.player = player
-        handler.removeCallbacks(fire)
-        restoreVolume()
-        val end = System.currentTimeMillis() + minutes * 60_000L
-        _state.value = State(end, finishSong, fadeOut = fadeOut)
-        handler.postDelayed(fire, minutes * 60_000L)
-        if (fadeOut && !finishSong) handler.postDelayed(fadeStep, (minutes * 60_000L - FADE_MS).coerceAtLeast(0))
+        _state.value = State(System.currentTimeMillis() + ms, finishSong, fadeOut = fadeOut)
+        handler.postDelayed(fire, ms)
+        if (fadeOut && !finishSong) handler.postDelayed(fadeStep, (ms - FADE_MS).coerceAtLeast(0))
     }
 
     fun extend(minutes: Int) {
         val s = _state.value
         if (!s.active) return
-        val p = player ?: return
-        val remaining = (s.endAt - System.currentTimeMillis()).coerceAtLeast(0) / 60_000 + minutes
-        start(p, remaining.toInt().coerceAtLeast(1), s.finishSong, s.fadeOut)
+        val left = (s.endAt - System.currentTimeMillis()).coerceAtLeast(0)
+        startFor(player ?: return, (left + minutes * 60_000L).coerceAtLeast(60_000L), s.finishSong, s.fadeOut)
     }
 
     fun cancel() {
@@ -76,9 +80,15 @@ object SleepTimer {
 
     /** Called by the service whenever the current track changes. */
     fun onTrackChanged(p: Player) {
-        if (_state.value.waitingForSongEnd) {
-            p.pause()
-            _state.value = State()
-        }
+        if (_state.value.waitingForSongEnd) { p.pause(); cancel() }
+    }
+
+    /** The song it was waiting for has ended, and playback with it. */
+    fun onSongEnded() { if (_state.value.waitingForSongEnd) cancel() }
+
+    /** The clock behind [fire] stands still while the phone sleeps, so a timer can be long over when playback resumes. */
+    fun onResumed() {
+        val s = _state.value
+        if (s.active && !s.waitingForSongEnd && System.currentTimeMillis() > s.endAt + 1000) cancel()
     }
 }

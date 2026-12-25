@@ -4,6 +4,7 @@ import androidx.compose.material.icons.filled.Headphones
 import android.content.Intent
 import android.provider.Settings
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -45,6 +46,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -144,9 +146,13 @@ fun CastSheet(onDismiss: () -> Unit) {
                 }
             }
 
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(top = 16.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
+                    .toggleable(settings.castResumeOnPhone, role = Role.Switch, onValueChange = app.settings::setCastResumeOnPhone).padding(vertical = 8.dp),
+            ) {
                 Text("Continue on this phone when casting ends", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-                Switch(settings.castResumeOnPhone, app.settings::setCastResumeOnPhone)
+                Switch(settings.castResumeOnPhone, null)
             }
             if (selected != null) {
                 OutlinedButton(onClick = { router.unselect(MediaRouter.UNSELECT_REASON_STOPPED); onDismiss() }, modifier = Modifier.fillMaxWidth().padding(top = 12.dp)) { Text("Stop casting") }

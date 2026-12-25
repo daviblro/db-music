@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
@@ -33,11 +34,21 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -58,8 +69,12 @@ import app.musicplayer.App
 import app.musicplayer.playback.EffectsParams
 import app.musicplayer.ui.LocalActions
 import app.musicplayer.ui.components.Eyebrow
+import app.musicplayer.ui.settings.SavedSlider
 import app.musicplayer.ui.theme.MonoFamily
+import kotlin.math.ln
 import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.filterNotNull
 
 /** Presets for the 10-band layout (32 Hz … 16 kHz), resampled for 16/32 bands. */
 val EQ_PRESETS: List<Pair<String, IntArray>> = listOf(
@@ -87,8 +102,26 @@ val EQ_PRESETS: List<Pair<String, IntArray>> = listOf(
     "Vocal Booster" to intArrayOf(-2, -3, -3, 1, 4, 4, 3, 1, 0, -2),
 )
 
-private fun resample(p: IntArray, n: Int): List<Int> =
-    if (n == p.size) p.toList() else List(n) { i -> p[(i * (p.size - 1) / (n - 1).toFloat()).roundToInt()] }
+internal fun eqFreqs(bands: Int): FloatArray = when (bands) { 16 -> EffectsParams.FREQS_16; 32 -> EffectsParams.FREQS_32; else -> EffectsParams.FREQS_10 }
+
+/** The curve [gains] at the [from] frequencies, read at the [to] ones, interpolating over log frequency. */
+internal fun resampleGains(gains: List<Int>, from: FloatArray, to: FloatArray): List<Int> = to.map { f ->
+    val i = from.indexOfFirst { it >= f }
+    when {
+        i < 0 -> gains.last()
+        i == 0 -> gains.first()
+        else -> (gains[i - 1] + ln(f / from[i - 1]) / ln(from[i] / from[i - 1]) * (gains[i] - gains[i - 1])).roundToInt()
+    }
+}
+
+/**
+ * The curve to store after a change to [bands] bands. A preset is read from its own 10 bands again, so switching
+ * back and forth doesn't wear it down; anything else is interpolated from the [stored] gains.
+ */
+internal fun eqGainsFor(bands: Int, stored: List<Int>, preset: String): List<Int> {
+    EQ_PRESETS.firstOrNull { it.first == preset }?.let { return resampleGains(it.second.toList(), EffectsParams.FREQS_10, eqFreqs(bands)) }
+    return if (stored.size in listOf(10, 16, 32)) resampleGains(stored, eqFreqs(stored.size), eqFreqs(bands)) else List(bands) { 0 }
+}
 
 private fun freqLabel(f: Float) = if (f >= 1000) (if (f % 1000 == 0f) "${(f / 1000).toInt()}k" else "%.1fk".format(f / 1000)) else "${f.roundToInt()}"
 
@@ -100,12 +133,26 @@ fun EqualizerScreen() {
     val s by app.settings.state.collectAsState()
     val stored = s.eqBands.split(',').mapNotNull { it.toIntOrNull() }
     val bandCount = if (stored.size in listOf(10, 16, 32)) stored.size else 10
-    val freqs = when (bandCount) { 16 -> EffectsParams.FREQS_16; 32 -> EffectsParams.FREQS_32; else -> EffectsParams.FREQS_10 }
-    val gains = if (stored.size == bandCount) stored else List(bandCount) { 0 }
-    fun setGain(i: Int, v: Int) {
-        app.settings.setEqBands(gains.toMutableList().also { it[i] = v }); app.settings.setEqPreset("Custom")
-        if (!s.eqEnabled) app.settings.setEqEnabled(true)
+    val freqs = eqFreqs(bandCount)
+    val saved = if (stored.size == bandCount) stored else List(bandCount) { 0 }
+    // The curve as it is being dragged, until the stored one catches up
+    var draft by remember { mutableStateOf<List<Int>?>(null) }
+    var dragging by remember { mutableStateOf(false) }
+    LaunchedEffect(s.eqBands) { if (!dragging) draft = null }
+    val gains = draft?.takeIf { it.size == bandCount } ?: saved
+    fun save(curve: List<Int>) {
+        app.settings.setEqBands(curve); app.settings.setEqPreset("Custom")
+        if (!app.settings.state.value.eqEnabled) app.settings.setEqEnabled(true)
     }
+    // Heard while dragging, without a write for every pointer event
+    LaunchedEffect(Unit) { snapshotFlow { draft.takeIf { dragging } }.filterNotNull().collect { save(it); delay(100) } }
+    fun setGain(i: Int, v: Int) {
+        dragging = true
+        // Read afresh: the graph can hold on to an earlier setGain, whose `saved` is the curve from back then
+        val now = app.settings.state.value.eqBands.split(',').mapNotNull { it.toIntOrNull() }
+        draft = (draft ?: now).let { if (it.size == bandCount) it else saved }.toMutableList().also { it[i] = v }
+    }
+    fun release() { dragging = false; draft?.let(::save) }
 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 20.dp)) {
         item {
@@ -118,14 +165,14 @@ fun EqualizerScreen() {
                     if (s.eqEnabled) actions.toast("Turn off the equalizer to use the system equalizer")
                     else runCatching { ctx.startActivity(i) }.onFailure { actions.toast("No inbuilt equalizer found") }
                 }) { Icon(Icons.Default.GraphicEq, "System equalizer") }
-                Switch(s.eqEnabled, { app.settings.setEqEnabled(it) }, Modifier.padding(end = 10.dp))
+                Switch(s.eqEnabled, { app.settings.setEqEnabled(it) }, Modifier.padding(end = 10.dp).semantics { contentDescription = "Equalizer" })
             }
             Eyebrow("$bandCount bands · ±${if (s.engine == "system") 12 else 15} dB", Modifier.padding(start = 20.dp, top = 4.dp), MaterialTheme.colorScheme.onSurfaceVariant)
             Text("Equalizer", style = MaterialTheme.typography.displayMedium.copy(fontSize = 46.sp, lineHeight = 70.sp, fontWeight = FontWeight.Bold), modifier = Modifier.padding(start = 20.dp, bottom = 12.dp))
         }
         item {
             Surface(shape = RoundedCornerShape(28.dp), color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).height(384.dp)) {
-                EqGraph(freqs, gains, s.eqEnabled, Modifier.horizontalScroll(rememberScrollState()), if (s.engine == "system") 12 else 15, ::setGain)
+                EqGraph(freqs, gains, s.eqEnabled, Modifier.horizontalScroll(rememberScrollState()), if (s.engine == "system") 12 else 15, ::setGain, ::release)
             }
         }
         item {
@@ -133,7 +180,11 @@ fun EqualizerScreen() {
                 items(EQ_PRESETS) { (name, curve) ->
                     FilterChip(
                         selected = s.eqPreset == name,
-                        onClick = { app.settings.setEqBands(resample(curve, bandCount)); app.settings.setEqPreset(name); if (!s.eqEnabled) app.settings.setEqEnabled(true) },
+                        onClick = {
+                            dragging = false; draft = null
+                            app.settings.setEqBands(resampleGains(curve.toList(), EffectsParams.FREQS_10, freqs)); app.settings.setEqPreset(name)
+                            if (!s.eqEnabled) app.settings.setEqEnabled(true)
+                        },
                         label = { Text(name, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 7.dp, vertical = 8.dp)) },
                         shape = RoundedCornerShape(50),
                         colors = FilterChipDefaults.filterChipColors(selectedContainerColor = MaterialTheme.colorScheme.primary, selectedLabelColor = MaterialTheme.colorScheme.onPrimary),
@@ -159,19 +210,20 @@ fun EqualizerScreen() {
 @Composable
 private fun EffectRow(title: String, desc: String, value: Int, onChange: (Int) -> Unit) {
     Column(Modifier.padding(horizontal = 18.dp, vertical = 17.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-            Text(if (value == 0) "off" else "${value / 10}%", fontFamily = MonoFamily, color = MaterialTheme.colorScheme.primary)
+        SavedSlider(title, value.toFloat(), 0f..1000f, shown = { v -> v.roundToInt().let { if (it == 0) "off" else "${it / 10}%" } }, onSave = { onChange(it.roundToInt()) }) { text ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                Text(text, fontFamily = MonoFamily, color = MaterialTheme.colorScheme.primary)
+            }
+            Spacer(Modifier.height(5.dp))
+            Text(desc, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        Spacer(Modifier.height(5.dp))
-        Text(desc, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Slider(value.toFloat(), { onChange(it.roundToInt()) }, valueRange = 0f..1000f)
     }
 }
 
 /** The whole band graph in one canvas: dB grid, sliders, the response curve and the frequency labels. */
 @Composable
-private fun EqGraph(freqs: FloatArray, gains: List<Int>, enabled: Boolean, modifier: Modifier, maxDb: Int = 12, onChange: (Int, Int) -> Unit) {
+private fun EqGraph(freqs: FloatArray, gains: List<Int>, enabled: Boolean, modifier: Modifier, maxDb: Int, onChange: (Int, Int) -> Unit, onRelease: () -> Unit) {
     val primary = MaterialTheme.colorScheme.primary
     val grid = MaterialTheme.colorScheme.outlineVariant
     val dim = MaterialTheme.colorScheme.onSurfaceVariant
@@ -184,54 +236,77 @@ private fun EqGraph(freqs: FloatArray, gains: List<Int>, enabled: Boolean, modif
     val firstX = 60.dp; val step = 48.dp
     val width = firstX + step * (freqs.size - 1) + 40.dp
     val latest = androidx.compose.runtime.rememberUpdatedState(gains)
-    Canvas(
-        modifier.width(width).fillMaxHeight().pointerInput(freqs.size) {
+    // The gesture blocks outlive a recomposition: calling the first onChange would put the other bands back as they were
+    val change = androidx.compose.runtime.rememberUpdatedState(onChange)
+    val released = androidx.compose.runtime.rememberUpdatedState(onRelease)
+    Box(modifier.width(width).fillMaxHeight()) {
+        Canvas(
+            Modifier.fillMaxSize().pointerInput(freqs.size) {
+                val top = 17.dp.toPx(); val bottom = top + 328.dp.toPx(); val mid = (top + bottom) / 2
+                fun band(x: Float) = ((x - firstX.toPx()) / step.toPx()).roundToInt().coerceIn(0, freqs.lastIndex)
+                fun value(y: Float) = ((mid - y) / (mid - top) * maxDb).roundToInt().coerceIn(-maxDb, maxDb)
+                var active = 0
+                detectDragGestures(
+                    onDragStart = { active = band(it.x); change.value(active, value(it.y)) },
+                    onDragEnd = { released.value() }, onDragCancel = { released.value() },
+                ) { ch, _ ->
+                    ch.consume(); val v = value(ch.position.y); if (v != latest.value.getOrNull(active)) change.value(active, v)
+                }
+            }.pointerInput(freqs.size) {
+                val top = 17.dp.toPx(); val bottom = top + 328.dp.toPx(); val mid = (top + bottom) / 2
+                detectTapGestures { o ->
+                    val i = ((o.x - firstX.toPx()) / step.toPx()).roundToInt().coerceIn(0, freqs.lastIndex)
+                    change.value(i, ((mid - o.y) / (mid - top) * maxDb).roundToInt().coerceIn(-maxDb, maxDb))
+                    released.value()
+                }
+            },
+        ) {
             val top = 17.dp.toPx(); val bottom = top + 328.dp.toPx(); val mid = (top + bottom) / 2
-            fun band(x: Float) = ((x - firstX.toPx()) / step.toPx()).roundToInt().coerceIn(0, freqs.lastIndex)
-            fun value(y: Float) = ((mid - y) / (mid - top) * maxDb).roundToInt().coerceIn(-maxDb, maxDb)
-            var active = 0
-            detectDragGestures(onDragStart = { active = band(it.x); onChange(active, value(it.y)) }) { ch, _ ->
-                ch.consume(); val v = value(ch.position.y); if (v != latest.value.getOrNull(active)) onChange(active, v)
+            fun y(v: Int) = mid - v / maxDb.toFloat() * (mid - top)
+            val half = maxDb / 2
+            listOf(maxDb to "+$maxDb", half to "+$half", 0 to "0", -half to "-$half", -maxDb to "-$maxDb").forEach { (v, l) ->
+                val yy = y(v)
+                drawLine(grid.copy(alpha = 0.6f), Offset(36.dp.toPx(), yy), Offset(size.width, yy), 1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 4.dp.toPx())))
+                val t = measurer.measure(l, small)
+                drawText(t, topLeft = Offset(12.dp.toPx(), yy - t.size.height / 2f))
             }
-        }.pointerInput(freqs.size) {
-            val top = 17.dp.toPx(); val bottom = top + 328.dp.toPx(); val mid = (top + bottom) / 2
-            detectTapGestures { o ->
-                val i = ((o.x - firstX.toPx()) / step.toPx()).roundToInt().coerceIn(0, freqs.lastIndex)
-                onChange(i, ((mid - o.y) / (mid - top) * maxDb).roundToInt().coerceIn(-maxDb, maxDb))
+            val xs = freqs.indices.map { firstX.toPx() + it * step.toPx() }
+            // response curve + soft fill
+            val curve = androidx.compose.ui.graphics.Path().apply {
+                moveTo(36.dp.toPx(), y(gains.firstOrNull() ?: 0))
+                xs.forEachIndexed { i, x -> lineTo(x, y(gains[i])) }
+                lineTo(size.width, y(gains.lastOrNull() ?: 0))
             }
-        },
-    ) {
-        val top = 17.dp.toPx(); val bottom = top + 328.dp.toPx(); val mid = (top + bottom) / 2
-        fun y(v: Int) = mid - v / maxDb.toFloat() * (mid - top)
-        val half = maxDb / 2
-        listOf(maxDb to "+$maxDb", half to "+$half", 0 to "0", -half to "-$half", -maxDb to "-$maxDb").forEach { (v, l) ->
-            val yy = y(v)
-            drawLine(grid.copy(alpha = 0.6f), Offset(36.dp.toPx(), yy), Offset(size.width, yy), 1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 4.dp.toPx())))
-            val t = measurer.measure(l, small)
-            drawText(t, topLeft = Offset(12.dp.toPx(), yy - t.size.height / 2f))
+            val fill = androidx.compose.ui.graphics.Path().apply { addPath(curve); lineTo(size.width, bottom); lineTo(36.dp.toPx(), bottom); close() }
+            drawPath(fill, androidx.compose.ui.graphics.Brush.verticalGradient(listOf(primary.copy(alpha = if (enabled) 0.10f else 0.05f), androidx.compose.ui.graphics.Color.Transparent), startY = top, endY = bottom))
+            xs.forEachIndexed { i, x ->
+                drawLine(grid, Offset(x, top + 15.dp.toPx()), Offset(x, bottom - 15.dp.toPx()), 1.5.dp.toPx())
+            }
+            drawPath(curve, if (enabled) primary.copy(alpha = 0.7f) else dim.copy(alpha = 0.5f), style = Stroke(1.5.dp.toPx()))
+            val w = 18.dp.toPx(); val h = 32.dp.toPx()
+            xs.forEachIndexed { i, x ->
+                val yy = y(gains[i])
+                drawRoundRect(ring, Offset(x - w / 2 - 3.dp.toPx(), yy - h / 2 - 3.dp.toPx()), Size(w + 6.dp.toPx(), h + 6.dp.toPx()), CornerRadius(w))
+                drawRoundRect(if (enabled) primary else thumbOff, Offset(x - w / 2, yy - h / 2), Size(w, h), CornerRadius(w / 2))
+                val fl = measurer.measure(freqLabel(freqs[i]), freqStyle)
+                drawText(fl, topLeft = Offset(x - fl.size.width / 2f, bottom + 8.dp.toPx()))
+                val gl = measurer.measure("${gains[i]}", small)
+                drawText(gl, topLeft = Offset(x - gl.size.width / 2f, bottom + 8.dp.toPx() + fl.size.height))
+            }
         }
-        val xs = freqs.indices.map { firstX.toPx() + it * step.toPx() }
-        // response curve + soft fill
-        val curve = androidx.compose.ui.graphics.Path().apply {
-            moveTo(36.dp.toPx(), y(gains.firstOrNull() ?: 0))
-            xs.forEachIndexed { i, x -> lineTo(x, y(gains[i])) }
-            lineTo(size.width, y(gains.lastOrNull() ?: 0))
-        }
-        val fill = androidx.compose.ui.graphics.Path().apply { addPath(curve); lineTo(size.width, bottom); lineTo(36.dp.toPx(), bottom); close() }
-        drawPath(fill, androidx.compose.ui.graphics.Brush.verticalGradient(listOf(primary.copy(alpha = if (enabled) 0.10f else 0.05f), androidx.compose.ui.graphics.Color.Transparent), startY = top, endY = bottom))
-        xs.forEachIndexed { i, x ->
-            drawLine(grid, Offset(x, top + 15.dp.toPx()), Offset(x, bottom - 15.dp.toPx()), 1.5.dp.toPx())
-        }
-        drawPath(curve, if (enabled) primary.copy(alpha = 0.7f) else dim.copy(alpha = 0.5f), style = Stroke(1.5.dp.toPx()))
-        val w = 18.dp.toPx(); val h = 32.dp.toPx()
-        xs.forEachIndexed { i, x ->
-            val yy = y(gains[i])
-            drawRoundRect(ring, Offset(x - w / 2 - 3.dp.toPx(), yy - h / 2 - 3.dp.toPx()), Size(w + 6.dp.toPx(), h + 6.dp.toPx()), CornerRadius(w))
-            drawRoundRect(if (enabled) primary else thumbOff, Offset(x - w / 2, yy - h / 2), Size(w, h), CornerRadius(w / 2))
-            val fl = measurer.measure(freqLabel(freqs[i]), freqStyle)
-            drawText(fl, topLeft = Offset(x - fl.size.width / 2f, bottom + 8.dp.toPx()))
-            val gl = measurer.measure("${gains[i]}", small)
-            drawText(gl, topLeft = Offset(x - gl.size.width / 2f, bottom + 8.dp.toPx() + fl.size.height))
+        // One adjustable item per band for screen readers. They take no pointer input, so touches reach the canvas
+        freqs.forEachIndexed { i, f ->
+            val gain = gains[i].coerceIn(-maxDb, maxDb)
+            Box(Modifier.offset(x = firstX + step * i - step / 2).width(step).fillMaxHeight().semantics {
+                contentDescription = "${freqLabel(f)} hertz"
+                stateDescription = "$gain decibels"
+                progressBarRangeInfo = ProgressBarRangeInfo(gain.toFloat(), -maxDb.toFloat()..maxDb.toFloat(), 2 * maxDb - 1)
+                setProgress { v ->
+                    val g = v.roundToInt().coerceIn(-maxDb, maxDb)
+                    if (g != gain) { change.value(i, g); released.value() }
+                    g != gain
+                }
+            })
         }
     }
 }

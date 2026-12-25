@@ -67,7 +67,7 @@ fun UpdateDialog(state: UpdateState, onClose: () -> Unit) {
 private fun UpdateSheet(release: Release, state: UpdateState, onClose: () -> Unit) {
     val scope = rememberCoroutineScope()
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val busy = state is UpdateState.Downloading || state is UpdateState.Installing
+    val busy = state is UpdateState.Downloading
     val close: () -> Unit = { scope.launch { sheet.hide() }.invokeOnCompletion { onClose() } }
     ModalBottomSheet(
         onDismissRequest = onClose,
@@ -106,6 +106,8 @@ private fun UpdateActions(release: Release, state: UpdateState, close: () -> Uni
             Text("Installing…", style = MaterialTheme.typography.titleSmall)
             LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 12.dp))
             Text("The app closes when the update is installed.", style = MaterialTheme.typography.bodyMedium, color = muted)
+            // Android's answer can take a while, or never come if its dialog was left open
+            TextButton(onClick = close, modifier = Modifier.fillMaxWidth()) { Text("Close") }
         }
         is UpdateState.NeedsPermission -> {
             // Back from Android's settings with the permission granted: carry on with the install

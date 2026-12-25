@@ -1,8 +1,10 @@
 package app.musicplayer.ui.player
 
+import android.os.SystemClock
 import androidx.compose.material.icons.automirrored.filled.VolumeDown
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -13,6 +15,12 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.rememberScrollState
@@ -62,6 +70,8 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -76,6 +86,14 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
@@ -100,10 +118,11 @@ import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
+/** [pagesReady]: the app's pages are on screen, with their back handlers. */
 @Composable
-fun PlayerSheets() {
+fun PlayerSheets(pagesReady: Boolean) {
     val actions = LocalActions.current
-    if (actions.queueOpen) QueueSheet { actions.queueOpen = false }
+    if (actions.queueOpen) QueueSheet(pagesReady) { actions.queueOpen = false }
     if (actions.sleepTimerOpen) SleepTimerSheet { actions.sleepTimerOpen = false }
     if (actions.speedOpen) SpeedPitchSheet { actions.speedOpen = false }
     actions.nowPlayingMore?.let { song ->
@@ -127,13 +146,14 @@ fun PlayerSheets() {
 
 /** Full-screen "Up next" panel: the current song stays pinned on top, the queue slides up below it. */
 @Composable
-private fun QueueSheet(onDismiss: () -> Unit) {
+private fun QueueSheet(pagesReady: Boolean, onDismiss: () -> Unit) {
     val app = App.instance
     val actions = LocalActions.current
     val ps by app.player.state.collectAsState()
-    androidx.activity.compose.BackHandler(onBack = onDismiss)
+    // Again once the pages are there, so that it comes before theirs
+    androidx.compose.runtime.key(pagesReady) { androidx.activity.compose.BackHandler(onBack = onDismiss) }
     Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh, contentColor = MaterialTheme.colorScheme.onSurface, modifier = Modifier.fillMaxSize()) {
-        Column(Modifier.statusBarsPadding()) {
+        Column(Modifier.statusBarsPadding().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))) {
             // pinned current song
             val cur = ps.current
             Row(
@@ -197,9 +217,11 @@ private fun SleepTimerSheet(onDismiss: () -> Unit) {
             Dial(minutes, { minutes = it }, Modifier.align(Alignment.CenterHorizontally).size(228.dp))
             Spacer(Modifier.height(8.dp))
             val locale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0]
-            val stops = SimpleDateFormat("HH:mm", locale).format(Date(System.currentTimeMillis() + minutes * 60_000L))
+            val clock = SimpleDateFormat("HH:mm", locale)
+            val stops = clock.format(Date(System.currentTimeMillis() + minutes * 60_000L))
             Row(Modifier.align(Alignment.CenterHorizontally)) {
-                Text("STOPS AT  ", fontFamily = MonoFamily, style = MaterialTheme.typography.labelLarge)
+                // With a timer running, this is what Start would replace it with
+                Text(if (timer.active) "NEW TIMER STOPS AT  " else "STOPS AT  ", fontFamily = MonoFamily, style = MaterialTheme.typography.labelLarge)
                 Text(stops, fontFamily = MonoFamily, style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold), color = MaterialTheme.colorScheme.primary)
             }
             Spacer(Modifier.height(8.dp))
@@ -214,7 +236,7 @@ private fun SleepTimerSheet(onDismiss: () -> Unit) {
             }
             Spacer(Modifier.height(8.dp))
             Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
-                Row(Modifier.padding(horizontal = 15.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.toggleable(finishSong, role = Role.Switch) { finishSong = it }.padding(horizontal = 15.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
                     Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHighest, modifier = Modifier.size(37.dp)) {
                         Icon(Icons.Default.MusicNote, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(9.dp))
                     }
@@ -223,12 +245,12 @@ private fun SleepTimerSheet(onDismiss: () -> Unit) {
                         Text("Finish current song", style = MaterialTheme.typography.titleMedium)
                         Text("Don't cut off mid-track", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    Switch(finishSong, { finishSong = it })
+                    Switch(finishSong, onCheckedChange = null)
                 }
             }
             Spacer(Modifier.height(8.dp))
             Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
-                Row(Modifier.padding(horizontal = 15.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.toggleable(fadeOut, role = Role.Switch) { fadeOut = it }.padding(horizontal = 15.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
                     Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHighest, modifier = Modifier.size(37.dp)) {
                         Icon(Icons.AutoMirrored.Filled.VolumeDown, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(9.dp))
                     }
@@ -237,11 +259,19 @@ private fun SleepTimerSheet(onDismiss: () -> Unit) {
                         Text("Fade out", style = MaterialTheme.typography.titleMedium)
                         Text("Last 10 sec", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    Switch(fadeOut, { fadeOut = it })
+                    Switch(fadeOut, onCheckedChange = null)
                 }
             }
             if (timer.active) {
                 Spacer(Modifier.height(10.dp))
+                Text(
+                    when {
+                        timer.waitingForSongEnd -> "Timer running: stops when this song ends"
+                        timer.finishSong -> "Timer running: stops after the song playing at ${clock.format(Date(timer.endAt))}"
+                        else -> "Timer running: stops at ${clock.format(Date(timer.endAt))}"
+                    },
+                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary,
+                )
                 Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                     TextButton(onClick = { SleepTimer.extend(-5) }) { Text("−5 min") }
                     TextButton(onClick = { SleepTimer.extend(5) }) { Text("+5 min") }
@@ -274,7 +304,12 @@ private fun Dial(minutes: Int, onChange: (Int) -> Unit, modifier: Modifier) {
     val maxMin = 120f
     Box(modifier, contentAlignment = Alignment.Center) {
         Canvas(
-            Modifier.fillMaxWidth().fillMaxHeight().pointerInput(Unit) {
+            Modifier.fillMaxWidth().fillMaxHeight().semantics {
+                contentDescription = "Sleep timer length"
+                stateDescription = "$minutes minutes"
+                progressBarRangeInfo = ProgressBarRangeInfo(minutes.toFloat(), 5f..maxMin, maxMin.toInt() / 5 - 2)
+                setProgress { onChange((it / 5).roundToInt().times(5).coerceIn(5, maxMin.toInt())); true }
+            }.pointerInput(Unit) {
                 fun update(o: Offset) {
                     val c = Offset(size.width / 2f, size.height / 2f)
                     var a = Math.toDegrees(atan2((o.y - c.y).toDouble(), (o.x - c.x).toDouble())) + 90
@@ -329,12 +364,12 @@ private fun SpeedPitchSheet(onDismiss: () -> Unit) {
             Spacer(Modifier.height(17.dp))
             ValueSlider("Speed", s.speed, 0.25f..3f) { app.player.setSpeedPitch(it, if (s.lockPitch) it else s.pitch) }
             ValueSlider("Pitch", if (s.lockPitch) s.speed else s.pitch, 0.5f..2f, enabled = !s.lockPitch) { app.player.setSpeedPitch(s.speed, it) }
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 7.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.toggleable(s.lockPitch, role = Role.Switch) { app.settings.setLockPitch(it) }.padding(vertical = 7.dp)) {
                 Column(Modifier.weight(1f)) {
                     Text("Lock pitch to speed", style = MaterialTheme.typography.titleMedium)
                     Text("Vinyl-style: speed changes pitch in lock step.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                Switch(s.lockPitch, { app.settings.setLockPitch(it) })
+                Switch(s.lockPitch, onCheckedChange = null)
             }
             TextButton(onClick = { app.player.setSpeedPitch(1f, 1f) }, modifier = Modifier.align(Alignment.End)) { Text("Reset") }
         }
@@ -343,11 +378,28 @@ private fun SpeedPitchSheet(onDismiss: () -> Unit) {
 
 @Composable
 private fun ValueSlider(label: String, value: Float, range: ClosedFloatingPointRange<Float>, enabled: Boolean = true, onChange: (Float) -> Unit) {
+    // The thumb follows the finger on its own; the setting is written only a few times a second and on release
+    var local by remember { mutableStateOf<Float?>(null) }
+    var dragging by remember { mutableStateOf(false) }
+    var sentAt by remember { mutableLongStateOf(0L) }
+    LaunchedEffect(value) { if (!dragging) local = null }
+    val shown = local ?: value
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(label, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-        Text("%.2fx".format(value), fontFamily = MonoFamily, color = MaterialTheme.colorScheme.primary)
+        Text("%.2fx".format(shown), fontFamily = MonoFamily, color = MaterialTheme.colorScheme.primary)
     }
-    Slider(value, { onChange((it * 20).roundToInt() / 20f) }, valueRange = range, enabled = enabled)
+    Slider(
+        value = shown,
+        onValueChange = {
+            val v = (it * 20).roundToInt() / 20f
+            dragging = true; local = v
+            val now = SystemClock.uptimeMillis()
+            if (now - sentAt >= 100) { sentAt = now; onChange(v) }
+        },
+        onValueChangeFinished = { local?.let(onChange); dragging = false },
+        valueRange = range, enabled = enabled,
+        modifier = Modifier.semantics { contentDescription = label; stateDescription = "%.2f times".format(shown) },
+    )
     Spacer(Modifier.height(7.dp))
 }
 
@@ -360,26 +412,31 @@ private val unusedIcon = Icons.AutoMirrored.Outlined.Notes
 fun QueueList(modifier: Modifier = Modifier) {
     val app = App.instance
     val actions = LocalActions.current
-    val ps by app.player.state.collectAsState()
+    // Only the queue and the current row matter here, not play, pause or seek
+    val state = app.player.state.collectAsState()
+    val queue by remember { derivedStateOf { state.value.queue } }
+    val index by remember { derivedStateOf { state.value.index } }
     val list = rememberLazyListState()
-    LaunchedEffect(Unit) { list.scrollToItem((ps.index - 2).coerceAtLeast(0)) }
+    LaunchedEffect(Unit) { list.scrollToItem((index - 2).coerceAtLeast(0)) }
     var dragFrom by remember { mutableIntStateOf(-1) }
     var dragOffset by remember { mutableFloatStateOf(0f) }
     val rowHeightPx = with(androidx.compose.ui.platform.LocalDensity.current) { 76.dp.toPx() }
     LazyColumn(state = list, modifier = modifier, contentPadding = PaddingValues(bottom = 24.dp)) {
-        itemsIndexed(ps.queue, key = { i, s -> "$i-${s.id}" }) { i, s ->
-            val isCurrent = i == ps.index
+        itemsIndexed(queue, key = { i, s -> "$i-${s.id}" }) { i, s ->
+            val isCurrent = i == index
             val dragging = i == dragFrom
             Row(
                 Modifier.fillMaxWidth().height(76.dp)
+                    // Above its neighbours, or it disappears under the rows below while dragged down
+                    .zIndex(if (dragging) 1f else 0f)
                     .then(if (dragging) Modifier.offset { IntOffset(0, dragOffset.roundToInt()) } else Modifier)
                     .background(if (isCurrent || dragging) MaterialTheme.colorScheme.surfaceContainerHigh else MaterialTheme.colorScheme.surfaceContainerLow)
-                    .pointerInput(i) { detectTapGestures { app.player.skipTo(i) } }
+                    .clickable(onClickLabel = "Play") { app.player.skipTo(i) }
                     .padding(start = 19.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box {
-                    Artwork(s.artUri, Modifier.size(46.dp), RoundedCornerShape(12.dp))
+                    Artwork(remember(s) { s.artUri }, Modifier.size(46.dp), RoundedCornerShape(12.dp))
                     Box(Modifier.align(Alignment.BottomCenter).offset(y = 6.dp).size(18.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceContainerHighest), contentAlignment = Alignment.Center) {
                         Text("${i + 1}", fontSize = 9.sp, color = MaterialTheme.colorScheme.onSurface)
                     }
@@ -397,7 +454,8 @@ fun QueueList(modifier: Modifier = Modifier) {
                         detectDragGestures(
                             onDragStart = { dragFrom = i; dragOffset = 0f },
                             onDragEnd = {
-                                val to = (dragFrom + (dragOffset / rowHeightPx).roundToInt()).coerceIn(0, ps.queue.lastIndex)
+                                // The queue as it is now: this block can be older than the last change to it
+                                val to = (dragFrom + (dragOffset / rowHeightPx).roundToInt()).coerceIn(0, app.player.state.value.queue.lastIndex.coerceAtLeast(0))
                                 if (to != dragFrom) app.player.move(dragFrom, to)
                                 dragFrom = -1; dragOffset = 0f
                             },

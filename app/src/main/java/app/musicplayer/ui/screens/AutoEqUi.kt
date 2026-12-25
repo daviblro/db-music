@@ -59,6 +59,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -69,6 +72,7 @@ import androidx.compose.ui.unit.dp
 import app.musicplayer.App
 import app.musicplayer.playback.AutoEq
 import app.musicplayer.ui.LocalActions
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 private val GRAPH_FREQS = DoubleArray(96) { 20.0 * Math.pow(1000.0, it / 95.0) }
@@ -78,7 +82,7 @@ private val GRAPH_FREQS = DoubleArray(96) { 20.0 * Math.pow(1000.0, it / 95.0) }
 fun HeadphonesCard() {
     val app = App.instance
     val s by app.settings.state.collectAsState()
-    var picking by remember { mutableStateOf(false) }
+    var picking by rememberSaveable { mutableStateOf(false) }
     val set = s.autoEqName.isNotBlank()
     val profile = remember(s.autoEqProfile, s.autoEqTarget) {
         AutoEq.Profile.decode(s.autoEqProfile)?.let { AutoEq.withTarget(it, runCatching { AutoEq.Target.valueOf(s.autoEqTarget) }.getOrDefault(AutoEq.Target.NEUTRAL)) }
@@ -127,7 +131,7 @@ fun HeadphonesCard() {
                         }
                     }
                     Spacer(Modifier.width(12.dp))
-                    Switch(s.autoEqEnabled, app.settings::setAutoEqEnabled)
+                    Switch(s.autoEqEnabled, app.settings::setAutoEqEnabled, Modifier.semantics { contentDescription = "Headphone correction" })
                 }
                 if (s.engine == "system") Text("Needs the Enhanced playback engine", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 6.dp))
             }
@@ -185,8 +189,8 @@ private fun HeadphonePicker(onClose: () -> Unit) {
     val s by app.settings.state.collectAsState()
     var all by remember { mutableStateOf<List<AutoEq.Headphone>?>(null) }
     var error by remember { mutableStateOf(false) }
-    var query by remember { mutableStateOf("") }
-    var form by remember { mutableStateOf("All") }
+    var query by rememberSaveable { mutableStateOf("") }
+    var form by rememberSaveable { mutableStateOf("All") }
     var applying by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(Unit) {
         runCatching { AutoEq.index(ctx) }.onSuccess { all = it }.onFailure { error = true }
@@ -228,7 +232,8 @@ private fun HeadphonePicker(onClose: () -> Unit) {
                                         scope.launch {
                                             runCatching { AutoEq.profile(h) }
                                                 .onSuccess { p -> app.settings.setAutoEq("${h.label} · ${h.form}", p.encode()); app.settings.setAutoEqEnabled(true); actions.toast("${h.name} correction applied"); onClose() }
-                                                .onFailure { actions.toast("Couldn't reach AutoEq. Check your connection and try again.") }
+                                                // Closing the sheet cancels the download; that is not a failure
+                                                .onFailure { if (it is CancellationException) throw it; actions.toast("Couldn't reach AutoEq. Check your connection and try again.") }
                                             applying = null
                                         }
                                     }.padding(vertical = 8.dp),

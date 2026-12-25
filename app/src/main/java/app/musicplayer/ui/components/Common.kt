@@ -2,11 +2,20 @@
 
 package app.musicplayer.ui.components
 
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.net.Uri
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -19,6 +28,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -45,18 +55,27 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -66,12 +85,20 @@ import androidx.compose.ui.unit.sp
 import app.musicplayer.App
 import app.musicplayer.data.Album
 import app.musicplayer.data.Artist
+import app.musicplayer.data.CoverStore
+import app.musicplayer.data.SongArt
 import app.musicplayer.data.SortKey
 import app.musicplayer.data.SortOrder
+import app.musicplayer.data.decodePicked
 import app.musicplayer.data.Song
 import app.musicplayer.data.formatDuration
+import app.musicplayer.playback.PlayerState
 import app.musicplayer.ui.LocalActions
 import coil3.compose.AsyncImage
+import java.io.ByteArrayOutputStream
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** Album/artist artwork with a tinted placeholder underneath (visible when no art exists). */
 @Composable
@@ -92,16 +119,35 @@ fun Artwork(
     }
 }
 
+/** A song's or album's art address, looked up again when artwork is changed in the app. */
+@Composable
+fun rememberArt(owner: Any, uri: () -> Uri): Uri {
+    val version by CoverStore.version.collectAsState()
+    return remember(version, owner, SongArt.useMediaStore) { uri() }
+}
+
 /** Three animated bars shown on the now-playing row. */
 @Composable
 fun PlayingBars(playing: Boolean, color: Color = MaterialTheme.colorScheme.primary, modifier: Modifier = Modifier) {
+    if (!playing) {
+        Bars(color, modifier) { if (it == 0) 0.4f else if (it == 1) 0.7f else 0.55f }
+        return
+    }
     val t = rememberInfiniteTransition(label = "bars")
-    val a by t.animateFloat(0.3f, 1f, infiniteRepeatable(tween(420), RepeatMode.Reverse), label = "a")
-    val b by t.animateFloat(1f, 0.35f, infiniteRepeatable(tween(530), RepeatMode.Reverse), label = "b")
-    val c by t.animateFloat(0.5f, 0.9f, infiniteRepeatable(tween(370), RepeatMode.Reverse), label = "c")
-    Row(modifier.size(20.dp), horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.Bottom) {
-        listOf(if (playing) a else 0.4f, if (playing) b else 0.7f, if (playing) c else 0.55f).forEach { h ->
-            Box(Modifier.width(4.dp).fillMaxSize(h).clip(RoundedCornerShape(2.dp)).background(color))
+    val a = t.animateFloat(0.3f, 1f, infiniteRepeatable(tween(420), RepeatMode.Reverse), label = "a")
+    val b = t.animateFloat(1f, 0.35f, infiniteRepeatable(tween(530), RepeatMode.Reverse), label = "b")
+    val c = t.animateFloat(0.5f, 0.9f, infiniteRepeatable(tween(370), RepeatMode.Reverse), label = "c")
+    Bars(color, modifier) { if (it == 0) a.value else if (it == 1) b.value else c.value }
+}
+
+/** [height] is read while drawing, so the animation redraws without recomposing. */
+@Composable
+private fun Bars(color: Color, modifier: Modifier, height: (Int) -> Float) {
+    Canvas(modifier.size(20.dp)) {
+        val width = 4.dp.toPx()
+        repeat(3) { i ->
+            val h = size.height * height(i)
+            drawRoundRect(color, Offset(i * (width + 2.dp.toPx()), size.height - h), Size(width, h), CornerRadius(2.dp.toPx()))
         }
     }
 }
@@ -121,23 +167,29 @@ fun SongRow(
     pool: List<Song>? = null,
 ) {
     val actions = LocalActions.current
-    val ps by App.instance.player.state.collectAsState()
-    val isCurrent = ps.current?.id == song.id
-    val selecting = actions.selection.isNotEmpty()
-    val selected = selecting && actions.selection.any { it.id == song.id }
+    // Derived, so a row is only recomposed when the answer for this song changes
+    val player = App.instance.player.state.collectAsState()
+    val isCurrent by remember(song.id) { derivedStateOf { player.value.current?.id == song.id } }
+    val selecting by remember(actions) { derivedStateOf { actions.selection.isNotEmpty() } }
+    val isSelected by remember(actions, song.id) { derivedStateOf { actions.selection.any { it.id == song.id } } }
     Row(
         modifier
             .fillMaxWidth()
-            .background(when { selected -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f); isCurrent -> MaterialTheme.colorScheme.surfaceContainerHigh; else -> Color.Transparent })
+            .background(when { isSelected -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f); isCurrent -> MaterialTheme.colorScheme.surfaceContainerHigh; else -> Color.Transparent })
             .combinedClickable(
                 onClick = { if (selecting) actions.toggleSelect(song, pool ?: listOf(song)) else onClick() },
+                onLongClickLabel = "Select",
                 onLongClick = { actions.toggleSelect(song, pool ?: listOf(song)) },
             )
-            .height(76.dp)
-            .padding(start = 19.dp, end = 0.dp),
+            .semantics {
+                if (selecting) selected = isSelected
+                if (isCurrent) stateDescription = "Now playing"
+            }
+            .heightIn(min = 76.dp)
+            .padding(start = 19.dp, top = 4.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (leading != null) leading() else Artwork(song.artUri, Modifier.size(46.dp), RoundedCornerShape(12.dp))
+        if (leading != null) leading() else Artwork(rememberArt(song) { song.artUri }, Modifier.size(46.dp), RoundedCornerShape(12.dp))
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
             Text(
@@ -154,11 +206,17 @@ fun SongRow(
             )
         }
         if (trailing != null) trailing()
-        else if (isCurrent) Box(Modifier.size(53.dp, 46.dp), contentAlignment = Alignment.Center) { PlayingBars(ps.isPlaying) }
+        else if (isCurrent) Box(Modifier.size(53.dp, 46.dp), contentAlignment = Alignment.Center) { CurrentBars(player) }
         else IconButton(onClick = { onMenu?.invoke() ?: actions.openSongMenu(song) }, modifier = Modifier.size(53.dp, 46.dp)) {
             Icon(Icons.Default.MoreVert, "More options", tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
+}
+
+/** Reads play/pause here, so it does not recompose the row. */
+@Composable
+private fun CurrentBars(player: State<PlayerState>) {
+    PlayingBars(player.value.isPlaying)
 }
 
 @Composable
@@ -179,9 +237,10 @@ fun AlbumGridItem(album: Album, modifier: Modifier = Modifier) {
     val player = App.instance.player
     Column(modifier.clickable { actions.openAlbum(album.id) }) {
         Box(Modifier.fillMaxWidth().aspectRatio(1f)) {
-            Artwork(album.artUri, Modifier.fillMaxSize(), RoundedCornerShape(16.dp), Icons.Default.Album)
+            Artwork(rememberArt(album) { album.artUri }, Modifier.fillMaxSize(), RoundedCornerShape(16.dp), Icons.Default.Album)
             IconButton(onClick = { actions.albumMenu = album }, modifier = Modifier.align(Alignment.TopEnd).size(44.dp)) {
-                Icon(Icons.Default.MoreVert, "More options", tint = Color.White)
+                // The dot keeps the white icon visible on light covers and on the placeholder
+                Icon(Icons.Default.MoreVert, "More options", tint = Color.White, modifier = Modifier.background(Color.Black.copy(alpha = 0.35f), CircleShape).padding(3.dp).size(20.dp))
             }
             Surface(
                 onClick = { player.play(album.songs) },
@@ -200,14 +259,14 @@ fun AlbumGridItem(album: Album, modifier: Modifier = Modifier) {
 fun AlbumListItem(album: Album) {
     val actions = LocalActions.current
     Row(
-        Modifier.fillMaxWidth().clickable { actions.openAlbum(album.id) }.height(76.dp).padding(start = 19.dp),
+        Modifier.fillMaxWidth().clickable { actions.openAlbum(album.id) }.heightIn(min = 76.dp).padding(start = 19.dp, top = 4.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Artwork(album.artUri, Modifier.size(56.dp), RoundedCornerShape(12.dp), icon = Icons.Default.Album)
+        Artwork(rememberArt(album) { album.artUri }, Modifier.size(56.dp), RoundedCornerShape(12.dp), icon = Icons.Default.Album)
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
             Text(album.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text("${album.artist}  ·  ${album.songs.size} ${if (album.songs.size == 1) "Song" else "Songs"}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+            Text("${album.artist}  ·  ${album.songs.size} ${if (album.songs.size == 1) "Song" else "Songs"}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         IconButton(onClick = { actions.albumMenu = album }) { Icon(Icons.Default.MoreVert, "More options", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
     }
@@ -229,8 +288,8 @@ fun ArtistGridItem(artist: Artist, modifier: Modifier = Modifier) {
 @Composable
 fun ArtistImage(artist: Artist, modifier: Modifier = Modifier, shape: Shape = CircleShape) {
     val remote by ArtistImages.image(artist.name)
-    val v by app.musicplayer.data.CoverStore.version.collectAsState()
-    val custom = remember(v, artist.name) { app.musicplayer.data.CoverStore.customUri("artist:${artist.name}") }
+    val v by CoverStore.version.collectAsState()
+    val custom = remember(v, artist.name) { CoverStore.customUri("artist:${artist.name}") }
     Artwork(custom ?: remote ?: artist.artUri, modifier, shape, Icons.Default.Person)
 }
 
@@ -239,14 +298,14 @@ fun ArtistListItem(artist: Artist) {
     val actions = LocalActions.current
     Row(
         Modifier.fillMaxWidth().combinedClickable(onClick = { actions.openArtist(artist.name) }, onLongClick = { actions.artistMenu = artist })
-            .height(76.dp).padding(start = 19.dp),
+            .heightIn(min = 76.dp).padding(start = 19.dp, top = 4.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         ArtistImage(artist, Modifier.size(56.dp))
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
             Text(artist.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text("${artist.albums.size} ${if (artist.albums.size == 1) "Album" else "Albums"}  ·  ${artist.songs.size} ${if (artist.songs.size == 1) "Song" else "Songs"}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("${artist.albums.size} ${if (artist.albums.size == 1) "Album" else "Albums"}  ·  ${artist.songs.size} ${if (artist.songs.size == 1) "Song" else "Songs"}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         IconButton(onClick = { actions.artistMenu = artist }) { Icon(Icons.Default.MoreVert, "More options", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
     }
@@ -295,7 +354,7 @@ fun SortBar(
                         if (columns != null && grid) {
                             Surface(
                                 onClick = { colMenu = true }, shape = RoundedCornerShape(50), color = MaterialTheme.colorScheme.secondaryContainer,
-                                modifier = Modifier.height(34.dp),
+                                modifier = Modifier.height(34.dp).semantics { selected = true },
                             ) {
                                 Row(Modifier.padding(start = 11.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                                     Icon(Icons.Default.GridView, "Grid view, $columns columns", Modifier.size(18.dp))
@@ -323,7 +382,7 @@ fun SortBar(
 @Composable
 private fun SegIcon(icon: ImageVector, desc: String, selected: Boolean, onClick: () -> Unit) {
     Surface(
-        onClick = onClick, shape = RoundedCornerShape(50),
+        selected = selected, onClick = onClick, shape = RoundedCornerShape(50),
         color = if (selected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent,
         modifier = Modifier.size(width = 40.dp, height = 34.dp),
     ) { Icon(icon, desc, Modifier.padding(horizontal = 11.dp, vertical = 8.dp)) }
@@ -385,18 +444,35 @@ fun SortSheet(
 }
 
 
+/** Android refuses an intent with too many addresses in it. */
+private const val SHARE_LIMIT = 500
+
+/** Shares the songs' audio files, at most [SHARE_LIMIT] at once. */
+fun shareSongs(ctx: Context, songs: List<Song>) {
+    if (songs.isEmpty()) return
+    val shared = songs.take(SHARE_LIMIT)
+    if (shared.size < songs.size) Toast.makeText(ctx, "Sharing the first $SHARE_LIMIT songs", Toast.LENGTH_LONG).show()
+    val i = if (shared.size == 1) Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_STREAM, shared[0].uri)
+    else Intent(Intent.ACTION_SEND_MULTIPLE).putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(shared.map { it.uri }))
+    i.setType("audio/*").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    ctx.startActivity(Intent.createChooser(i, "Share"))
+}
+
 /** Opens the photo picker and hands back the picked image, re-encoded as a JPEG of at most 1200 px. */
 @Composable
 fun rememberArtworkPicker(onPicked: (ByteArray) -> Unit): () -> Unit {
     val ctx = androidx.compose.ui.platform.LocalContext.current
-    val launcher = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia()) { uri ->
+    val actions = LocalActions.current
+    val scope = rememberCoroutineScope()
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         uri ?: return@rememberLauncherForActivityResult
-        runCatching {
-            val bmp = ctx.contentResolver.openInputStream(uri)!!.use { android.graphics.BitmapFactory.decodeStream(it) }
-            val scale = minOf(1f, 1200f / maxOf(bmp.width, bmp.height))
-            val out = if (scale < 1f) android.graphics.Bitmap.createScaledBitmap(bmp, (bmp.width * scale).toInt(), (bmp.height * scale).toInt(), true) else bmp
-            java.io.ByteArrayOutputStream().also { out.compress(android.graphics.Bitmap.CompressFormat.JPEG, 92, it) }.toByteArray()
-        }.getOrNull()?.let(onPicked)
+        scope.launch {
+            val jpeg = decodePicked(ctx, uri, 1200)?.let { picture ->
+                withContext(Dispatchers.Default) { ByteArrayOutputStream().also { picture.compress(Bitmap.CompressFormat.JPEG, 92, it) }.toByteArray() }
+            }
+            // onPicked writes the file, which a full disk can fail
+            if (jpeg == null || runCatching { onPicked(jpeg) }.isFailure) actions.toast("Couldn't use that picture")
+        }
     }
-    return { launcher.launch(androidx.activity.result.PickVisualMediaRequest(androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly)) }
+    return { launcher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
 }

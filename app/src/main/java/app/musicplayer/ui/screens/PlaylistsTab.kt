@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -63,13 +64,14 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -105,19 +107,18 @@ fun PlaylistsScreen() {
     val app = App.instance
     val actions = LocalActions.current
     val playlists by app.playlists.playlists.collectAsState()
-    val lib by app.repository.library.collectAsState()
     val s by app.settings.state.collectAsState()
     val artVersion by CoverStore.version.collectAsState()
-    val scope = rememberCoroutineScope()
     var fabMenu by remember { mutableStateOf(false) }
     var menuFor by remember { mutableStateOf<Playlist?>(null) }
     var external by remember { mutableStateOf(false) }
-    var fromFolder by remember { mutableStateOf(false) }
+    var fromFolder by rememberSaveable { mutableStateOf(false) }
     val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) scope.launch {
+        // App scope: leaving the tab must not stop an import half way
+        if (uri != null) app.scope.launch {
             actions.toast("Importing songs...")
-            val r = app.playlists.importM3u(uri, lib)
-            actions.toast(if (r == null) "Error: invalid" else if (r.second > 0) "Missing songs: ${r.second}" else "Songs added successfully")
+            val r = runCatching { app.playlists.importM3u(uri, app.repository.library.value) }.getOrNull()
+            actions.toast(if (r == null) "Couldn't import that file" else if (r.second > 0) "Missing songs: ${r.second}" else "Songs added successfully")
         }
     }
     val sorted = remember(playlists, s.playlistSort, artVersion) { playlists.sortedPlaylists(s.playlistSort) }
@@ -140,7 +141,8 @@ fun PlaylistsScreen() {
                     grid = s.playlistsGrid, onGrid = app.settings::setPlaylistsGrid, columns = s.playlistColumns, onColumns = app.settings::setPlaylistColumns, bottomPadding = 4.dp, eyebrow = "Playlists")
             }
             items(sorted, key = { it.id }) { pl ->
-                if (s.playlistsGrid) PlaylistGridCard(pl, s.playlistColumns, onMenu = { menuFor = pl }) else PlaylistListRow(pl, onMenu = { menuFor = pl })
+                // The art is passed in: new artwork leaves the Playlist itself unchanged, so the card would be skipped
+                if (s.playlistsGrid) PlaylistGridCard(pl, pl.artUri, s.playlistColumns, onMenu = { menuFor = pl }) else PlaylistListRow(pl, pl.artUri, onMenu = { menuFor = pl })
             }
         }
         Box(Modifier.align(Alignment.BottomEnd).padding(16.dp)) {
@@ -157,17 +159,18 @@ fun PlaylistsScreen() {
     }
     // The menu sheet closes before its action runs, so the dialogs and pickers it opens live here.
     var deleteFor by remember { mutableStateOf<Playlist?>(null) }
-    var artFor by remember { mutableStateOf<Playlist?>(null) }
-    var saveFor by remember { mutableStateOf<Playlist?>(null) }
-    var followFor by remember { mutableStateOf<Playlist?>(null) }
-    val pickArt = rememberArtworkPicker { bytes -> artFor?.let { CoverStore.setCustom("playlist:${it.id}", bytes); actions.toast("Artwork saved") } }
+    // Ids, saved: the activity can be recreated while a system picker is open
+    var artFor by rememberSaveable { mutableStateOf<Long?>(null) }
+    var saveFor by rememberSaveable { mutableStateOf<Long?>(null) }
+    var followFor by rememberSaveable { mutableStateOf<Long?>(null) }
+    val pickArt = rememberArtworkPicker { bytes -> artFor?.let { CoverStore.setCustom("playlist:$it", bytes); actions.toast("Artwork saved") } }
     val exporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("audio/x-mpegurl")) { uri ->
-        val pl = saveFor
-        if (uri != null && pl != null) app.scope.launch { app.playlists.exportM3u(pl, uri); actions.toast("Saved at location ${uri.lastPathSegment}") }
+        val pl = app.playlists.playlists.value.firstOrNull { it.id == saveFor }
+        if (uri != null && pl != null) exportTo(pl, uri, actions::toast)
     }
     menuFor?.let { pl ->
-        PlaylistMenu(pl, onDismiss = { menuFor = null }, onDelete = { deleteFor = pl }, onArtwork = { artFor = pl; pickArt() },
-            onSave = { saveFor = pl; savePlaylist(pl, exporter::launch, actions::toast) }, onFollow = { followFor = pl })
+        PlaylistMenu(pl, onDismiss = { menuFor = null }, onDelete = { deleteFor = pl }, onArtwork = { artFor = pl.id; pickArt() },
+            onSave = { saveFor = pl.id; savePlaylist(pl, exporter::launch, actions::toast) }, onFollow = { followFor = pl.id })
     }
     deleteFor?.let { pl ->
         AlertDialog(
@@ -179,7 +182,7 @@ fun PlaylistsScreen() {
     }
     if (external) ExternalPlaylistsDialog { external = false }
     if (fromFolder) FollowFolderDialog(null) { fromFolder = false }
-    followFor?.let { pl -> FollowFolderDialog(pl) { followFor = null } }
+    playlists.firstOrNull { it.id == followFor }?.let { pl -> FollowFolderDialog(pl) { followFor = null } }
 }
 
 /** "N Songs", plus the folder a following playlist tracks. */
@@ -197,15 +200,18 @@ private fun FollowFolderDialog(pl: Playlist?, onDismiss: () -> Unit) {
     val actions = LocalActions.current
     val lib by app.repository.library.collectAsState()
     val root = remember { android.os.Environment.getExternalStorageDirectory().path }
-    var picked by remember { mutableStateOf(pl?.folder) }
-    var sub by remember { mutableStateOf(pl?.subfolders ?: true) }
-    var follow by remember { mutableStateOf(true) }
-    var name by remember { mutableStateOf("") }
+    var picked by rememberSaveable { mutableStateOf(pl?.folder) }
+    var sub by rememberSaveable { mutableStateOf(pl?.subfolders ?: true) }
+    var follow by rememberSaveable { mutableStateOf(true) }
+    var name by rememberSaveable { mutableStateOf("") }
+    // So a recreated activity does not open the folder picker a second time
+    var asked by rememberSaveable { mutableStateOf(false) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
-        val path = uri?.let { runCatching { ExtraFormats.pathFor(android.provider.DocumentsContract.getTreeDocumentId(it)).trimEnd('/') }.getOrNull() }
+        val path = uri?.let { ExtraFormats.folderPath(it) }
+        if (uri != null && path == null) actions.toast("That folder isn't on this device's storage")
         if (path != null) picked = path else if (picked == null) onDismiss()
     }
-    LaunchedEffect(Unit) { if (picked == null) picker.launch(null) }
+    LaunchedEffect(Unit) { if (picked == null && !asked) { asked = true; picker.launch(null) } }
     val folder = picked ?: return
     val folderName = if (folder == root) "Internal storage" else folder.substringAfterLast('/')
     val songs = remember(lib, folder, sub) { lib.songs.filter { PlaylistRepository.inFolder(it, folder, sub) }.sortedBy { it.path.lowercase() } }
@@ -228,13 +234,13 @@ private fun FollowFolderDialog(pl: Playlist?, onDismiss: () -> Unit) {
                         Text("Change", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                     }
                 }
-                Row(Modifier.fillMaxWidth().padding(top = 8.dp).clip(RoundedCornerShape(12.dp)).clickable { sub = !sub }, verticalAlignment = Alignment.CenterVertically) {
-                    androidx.compose.material3.Checkbox(sub, { sub = it })
+                Row(Modifier.fillMaxWidth().padding(top = 8.dp).clip(RoundedCornerShape(12.dp)).toggleable(sub, role = Role.Checkbox) { sub = it }, verticalAlignment = Alignment.CenterVertically) {
+                    androidx.compose.material3.Checkbox(sub, onCheckedChange = null, modifier = Modifier.padding(12.dp))
                     Text("Include subfolders", Modifier.weight(1f))
                     Text("${songs.size} ${if (songs.size == 1) "song" else "songs"}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                if (pl == null) Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { follow = !follow }, verticalAlignment = Alignment.CenterVertically) {
-                    androidx.compose.material3.Checkbox(follow, { follow = it })
+                if (pl == null) Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).toggleable(follow, role = Role.Checkbox) { follow = it }, verticalAlignment = Alignment.CenterVertically) {
+                    androidx.compose.material3.Checkbox(follow, onCheckedChange = null, modifier = Modifier.padding(12.dp))
                     Text("Follow this folder", Modifier.weight(1f))
                 }
                 Text(
@@ -272,7 +278,7 @@ private fun BigShortcut(icon: ImageVector, label: String, bg: Color, fg: Color, 
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun PlaylistGridCard(pl: Playlist, columns: Int, onMenu: () -> Unit) {
+private fun PlaylistGridCard(pl: Playlist, art: Any?, columns: Int, onMenu: () -> Unit) {
     val app = App.instance
     val actions = LocalActions.current
     // Smaller corners, type and controls as the columns get narrower.
@@ -280,7 +286,7 @@ private fun PlaylistGridCard(pl: Playlist, columns: Int, onMenu: () -> Unit) {
     val shape = RoundedCornerShape(corner)
     Column(Modifier.combinedClickable(onClick = { actions.navigate(Routes.playlist(pl.id)) }, onLongClick = onMenu)) {
         Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(shape).background(MaterialTheme.colorScheme.surfaceContainer)) {
-            Artwork(pl.artUri, Modifier.fillMaxSize(), shape, Icons.AutoMirrored.Filled.QueueMusic)
+            Artwork(art, Modifier.fillMaxSize(), shape, Icons.AutoMirrored.Filled.QueueMusic)
             if (columns <= 3) {
                 IconButton(onClick = onMenu, modifier = Modifier.align(Alignment.TopEnd).padding(if (columns == 2) 6.dp else 0.dp)) { Icon(Icons.Default.MoreVert, "More options") }
                 val play = if (columns == 2) 48.dp else 36.dp
@@ -297,10 +303,10 @@ private fun PlaylistGridCard(pl: Playlist, columns: Int, onMenu: () -> Unit) {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun PlaylistListRow(pl: Playlist, onMenu: () -> Unit) {
+private fun PlaylistListRow(pl: Playlist, art: Any?, onMenu: () -> Unit) {
     val actions = LocalActions.current
     Row(Modifier.fillMaxWidth().combinedClickable(onClick = { actions.navigate(Routes.playlist(pl.id)) }, onLongClick = onMenu).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Artwork(pl.artUri, Modifier.size(56.dp), RoundedCornerShape(14.dp), Icons.AutoMirrored.Filled.QueueMusic)
+        Artwork(art, Modifier.size(56.dp), RoundedCornerShape(14.dp), Icons.AutoMirrored.Filled.QueueMusic)
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
             Text(pl.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -364,8 +370,8 @@ private fun ExternalPlaylistsDialog(onDismiss: () -> Unit) {
                         val e = list!![i]
                         Row(Modifier.fillMaxWidth().clickable {
                             app.scope.launch {
-                                val (_, missing) = app.playlists.importExternal(e, lib)
-                                actions.toast(if (missing > 0) "Missing songs: $missing" else "Songs added successfully")
+                                val (id, missing) = app.playlists.importExternal(e, lib)
+                                actions.toast(if (id < 0) "Couldn't import that playlist" else if (missing > 0) "Missing songs: $missing" else "Songs added successfully")
                             }
                             onDismiss()
                         }.padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {

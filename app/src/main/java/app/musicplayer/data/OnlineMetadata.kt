@@ -199,9 +199,12 @@ object OnlineMetadata {
                             imageUrl = secure(th?.optString("500")?.ifBlank { null } ?: th?.optString("large")?.ifBlank { null } ?: front.getString("image")),
                             label = label,
                         )
-                    }.getOrNull()
+                    }
                 }
-            }.awaitAll().filterNotNull().distinctBy { it.imageUrl }
+            }.awaitAll().also { found ->
+                // Releases without art are normal; only when not one could be asked is it the connection
+                if (found.isNotEmpty() && found.all { it.isFailure }) throw IOException("Cover Art Archive unreachable", found.first().exceptionOrNull())
+            }.mapNotNull { it.getOrNull() }.distinctBy { it.imageUrl }
         }
     }
 }

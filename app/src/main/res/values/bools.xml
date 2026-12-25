@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Only Android 10 needs it, to change tags and delete songs (see values-v29). Elsewhere, an update that turns it on
+         makes Android take back the access to music that was already given. -->
+    <bool name="legacy_storage">false</bool>
+</resources>

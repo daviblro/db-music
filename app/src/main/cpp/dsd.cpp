@@ -28,6 +28,7 @@ uint64_t le64(const uint8_t *p) { return le32(p) | (uint64_t) le32(p + 4) << 32;
 uint32_t be32(const uint8_t *p) { return (uint32_t) p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3]; }
 uint64_t be64(const uint8_t *p) { return (uint64_t) be32(p) << 32 | be32(p + 4); }
 uint16_t be16(const uint8_t *p) { return (uint16_t) (p[0] << 8 | p[1]); }
+constexpr int64_t kMaxChunk = int64_t(1) << 40;
 
 } // namespace
 
@@ -85,9 +86,15 @@ bool DsdDecimator::feed(const uint8_t *bytes, float *out) {
     for (int c = 0; c < channels_; c++) {
         const uint8_t *win = hist_[c].data() + pos_;  // oldest .. newest
         const float *t = table_.data();
-        float acc = 0;
-        for (int j = 0; j < nb_; j++, t += 256) acc += t[win[j]];
-        out[c] = acc;
+        // Four sums side by side: one running float sum makes every add wait for the last. nb_ is a multiple of 64.
+        float a0 = 0, a1 = 0, a2 = 0, a3 = 0;
+        for (int j = 0; j < nb_; j += 4, t += 1024) {
+            a0 += t[win[j]];
+            a1 += t[256 + win[j + 1]];
+            a2 += t[512 + win[j + 2]];
+            a3 += t[768 + win[j + 3]];
+        }
+        out[c] = (a0 + a1) + (a2 + a3);
     }
     return true;
 }
@@ -99,7 +106,8 @@ bool DsdFile::open(int fd) {
     bool ok = false;
     if (!memcmp(magic, "DSD ", 4)) ok = openDsf();
     else if (!memcmp(magic, "FRM8", 4)) ok = openDff();
-    if (!ok || channels_ < 1 || channels_ > 8 || dsdRate_ <= 0) return false;
+    // The bounds keep a damaged header from asking for a huge filter or reporting a negative length.
+    if (!ok || channels_ < 1 || channels_ > 8 || dsdRate_ < 352800 || dsdRate_ > 50000000 || bytesPerChannel_ <= 0) return false;
     decimation_ = dsdDecimationFor(dsdRate_);
     dec_.init(channels_, dsdRate_, decimation_);
     group_.resize((size_t) groupBytes_ * channels_);
@@ -136,6 +144,7 @@ bool DsdFile::openDff() {
         uint8_t ck[12];
         if (!readAt(fd_, pos, ck, 12)) return false;
         int64_t size = (int64_t) be64(ck + 4);
+        if (size < 0 || size > kMaxChunk) return false;  // would loop on itself or overflow
         int64_t body = pos + 12;
         if (!memcmp(ck, "PROP", 4)) {
             int64_t p = body + 4, propEnd = body + size;  // skip "SND "
@@ -143,6 +152,7 @@ bool DsdFile::openDff() {
                 uint8_t sub[12];
                 if (!readAt(fd_, p, sub, 12)) return false;
                 int64_t ss = (int64_t) be64(sub + 4);
+                if (ss < 0 || ss > kMaxChunk) return false;
                 uint8_t v[4];
                 if (!memcmp(sub, "FS  ", 4) && readAt(fd_, p + 12, v, 4)) dsdRate_ = (int) be32(v);
                 else if (!memcmp(sub, "CHNL", 4) && readAt(fd_, p + 12, v, 2)) channels_ = be16(v);
@@ -168,6 +178,7 @@ bool DsdFile::loadGroup(int64_t group) {
     int64_t start = dataStart_ + group * groupBytes_ * channels_;
     size_t len = (size_t) groupBytes_ * channels_;
     std::fill(group_.begin(), group_.end(), (uint8_t) 0x69);
+    loadedGroup_ = -1;  // the buffer no longer holds the old group, even if this read fails
     // The last group may be short: read what exists.
     auto *p = group_.data();
     size_t done = 0;

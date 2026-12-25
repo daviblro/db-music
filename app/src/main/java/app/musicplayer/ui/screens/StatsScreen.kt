@@ -15,6 +15,8 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -36,7 +38,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -53,6 +55,11 @@ import app.musicplayer.ui.LocalActions
 import app.musicplayer.ui.components.Artwork
 import app.musicplayer.ui.components.Eyebrow
 import app.musicplayer.ui.theme.MonoFamily
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+// Kept for the next visit, so the screen comes back filled in and at the same scroll position
+private var lastStats: Pair<Int, Insights.Stats>? = null
 
 @Composable
 fun StatsScreen() {
@@ -63,7 +70,10 @@ fun StatsScreen() {
     var range by rememberSaveable { mutableIntStateOf(1) }
     val days = when (range) { 0 -> 7; 1 -> 30; else -> null }
     val rangeLabel = listOf("This week", "This month", "All time")[range]
-    val st = remember(events, lib, range) { Insights.stats(events, lib, days) }
+    // Goes through the whole history: not on the main thread. Null until the first one is ready.
+    val computed by produceState(lastStats?.takeIf { it.first == range }?.second, events, lib, range) {
+        value = withContext(Dispatchers.Default) { Insights.stats(events, lib, days) }.also { lastStats = range to it }
+    }
 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 20.dp)) {
         item {
@@ -72,11 +82,11 @@ fun StatsScreen() {
             }
             Text("Listening stats", style = MaterialTheme.typography.headlineLarge.copy(fontSize = 36.sp, lineHeight = 44.sp, fontWeight = FontWeight.Bold), modifier = Modifier.padding(top = 4.dp))
             Spacer(Modifier.height(8.dp))
-            Text("$rangeLabel · ${st.tracks} Tracks · ${st.artists} ${if (st.artists == 1) "Artist" else "Artists"} · ${st.albums} ${if (st.albums == 1) "Album" else "Albums"}",
+            Text(computed?.let { "$rangeLabel · ${it.tracks} Tracks · ${it.artists} ${if (it.artists == 1) "Artist" else "Artists"} · ${it.albums} ${if (it.albums == 1) "Album" else "Albums"}" } ?: rangeLabel,
                 style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp, letterSpacing = 0.sp), color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.height(16.dp))
-            Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth().height(44.dp)) {
-                Row(Modifier.padding(4.dp)) {
+            Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
+                Row(Modifier.padding(4.dp).heightIn(min = 36.dp).height(IntrinsicSize.Min)) {
                     listOf("Week", "Month", "All time").forEachIndexed { i, l ->
                         val sel = range == i
                         Box(
@@ -90,6 +100,7 @@ fun StatsScreen() {
             }
             Spacer(Modifier.height(16.dp))
         }
+        val st = computed ?: return@LazyColumn
         if (st.totalMs == 0L) item {
             Column(Modifier.fillMaxWidth().padding(vertical = 40.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Text("No listening yet", style = MaterialTheme.typography.titleLarge)
@@ -113,8 +124,9 @@ fun StatsScreen() {
                 }
             }
             Spacer(Modifier.height(10.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Surface(shape = RoundedCornerShape(23.dp), color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.weight(1f).height(150.dp)) {
+            // Both tiles as tall as the taller one, and taller than usual with large text
+            Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Surface(shape = RoundedCornerShape(23.dp), color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.weight(1f).heightIn(min = 150.dp).fillMaxHeight()) {
                     Column(Modifier.padding(17.dp)) {
                         Icon(Icons.Outlined.LocalFireDepartment, null, tint = MaterialTheme.colorScheme.tertiary)
                         Spacer(Modifier.weight(1f))
@@ -128,7 +140,7 @@ fun StatsScreen() {
                 }
                 val top = st.topArtists.firstOrNull()
                 val topArtist = top?.let { lib.artist(it.first) }
-                Surface(shape = RoundedCornerShape(23.dp), color = MaterialTheme.colorScheme.surfaceContainerHighest, modifier = Modifier.weight(1f).height(150.dp),
+                Surface(shape = RoundedCornerShape(23.dp), color = MaterialTheme.colorScheme.surfaceContainerHighest, modifier = Modifier.weight(1f).heightIn(min = 150.dp).fillMaxHeight(),
                     onClick = { top?.let { actions.openArtist(it.first) } }) {
                     Column(Modifier.padding(17.dp)) {
                         Artwork(topArtist?.artUri, Modifier.size(47.dp), RoundedCornerShape(10.dp))

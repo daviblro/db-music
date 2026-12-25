@@ -10,6 +10,78 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); ver
 
 ## Unreleased
 
+### Added
+
+- Playlists, favorites, history, lyrics and pins stay with a song when its file is moved to another folder or renamed.
+- **Now playing** has a layout for landscape, with the artwork or lyrics on the left and the controls on the right, and
+  a slow swipe down closes it too.
+- **Settings › Backup & restore:** backups also include lyrics, pins and songs that are hidden or on a card that
+  is out. Restoring twice no longer duplicates anything, songs that weren't found are reported, and the page shows when
+  the last automatic backup ran or why it failed.
+- **Edit lyrics** keeps your unsaved changes if Android closes the app while you are away.
+- **Settings › Find a setting** finds single settings, not only pages.
+- **Include Singles** in the albums list, folders you can jump back to from the path on top in **Folders**, and a choice
+  of artist in *Go to artist* when a song has several.
+- Songs in DSF files show their title, artist and album, and APE, WavPack and DSF albums are ordered by disc.
+- TalkBack describes the player's controls, the equalizer and the sliders in settings.
+
+### Changed
+
+- The next song in the queue plays when one can't be played, with a message, instead of the music stopping.
+- **Equalizer:** changing **EQ Band Count** keeps the shape of your curve.
+- **Favorites** starts with the songs you added last, and genres that differ only in capitals, such as *Rock* and
+  *rock*, are one.
+- Search finds names with accents when you type them without, and accented names are sorted along with their letter.
+- Lists use more columns in landscape, and rows grow with a large font size.
+- **Settings › Images › Clear image cache** also clears the saved song covers and artist pictures.
+- Sharing is limited to 500 songs at a time, as Android can't pass on more.
+
+### Removed
+
+- The lock screen album art, blur album cover and cache images switches, which did nothing.
+
+### Fixed
+
+- Songs no longer skip in quiet parts while **Gapless playback** is on in **Settings › Audio**. It now only removes
+  silence where one song ends and the next begins.
+- The app keeps more audio ready while playing, so a busy phone is less likely to make a song stutter.
+- **Crossfade:** the ending song no longer cuts out for a moment when the next one comes in, and skipping to another
+  song starts it at full volume.
+- **ReplayGain:** pausing and resuming no longer makes a song louder, and the next song starts at its own volume.
+- **Equalizer:** changing one band no longer puts the others back as they were, and adjusting it while a song plays no
+  longer clicks.
+- **Sleep timer:** it stops at the right moment also when it waits for the song to end, and its page shows when a
+  running timer will stop the music.
+- **Auto play** in **Settings › Audio** also works with Bluetooth and USB headphones.
+- **Casting:** the repeat mode carries over to the device, and songs keep coming with the phone's screen off.
+- **Tag editor:** only the fields you changed are written, so songs with several artists or genres keep them all. A
+  save that is interrupted no longer damages the file, going back asks before discarding changes, and files that can't
+  be edited say so.
+- New covers and edited titles show at once everywhere, also in the notification. Pictures taken sideways are upright,
+  and artists no longer get the photo of another artist with a similar name.
+- **Now playing:** text is readable on every background in the light theme, the seek bar goes to the right place after
+  the song has changed, and lyrics no longer show the previous song's text for a moment.
+- **Now playing › Queue:** tapping, moving and removing act on the song you touched when the queue has songs that are
+  hidden from the library, and reopening the app continues with the right song.
+- **Playlists:** sorting no longer removes songs that are hidden from the library at that moment, quick edits in a row
+  are all kept, and *Remove from playlist* removes only the copy you touched when a song is in it twice.
+- Importing playlist files (.m3u) finds songs with accents and with paths relative to the playlist.
+- Playlists that follow a folder no longer lose songs while the memory card is out.
+- **Listening stats** uses your local time for days and hours.
+- **Widgets:** previous, next and play work while the app is closed, and covers are no longer stretched.
+- Rotating the phone no longer closes **Now playing**, the queue or an editor, and no longer starts a song opened from
+  another app again.
+- The app no longer crashes on **Home** or in the artists list when an artist's name is written with different capitals
+  or shares songs with another artist.
+- Damaged APE, WavPack and DSD files no longer crash the app or hold up the library scan.
+- Buttons and text no longer hide behind a camera cutout or the navigation bar in landscape, and the status bar's icons
+  are visible in the light theme.
+- **Home** and **Listening stats** no longer make the app hang for a moment with a large library.
+
+### Security
+
+- Updates are only installed when the release has a checksum and the download matches it.
+
 ## [0.1.17] - 2026-12-23
 
 ### Added

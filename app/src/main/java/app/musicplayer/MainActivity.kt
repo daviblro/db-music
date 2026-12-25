@@ -6,6 +6,8 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.view.View
+import android.view.ViewTreeObserver
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -40,7 +42,9 @@ import androidx.lifecycle.lifecycleScope
 import app.musicplayer.data.BackupManager
 import app.musicplayer.ui.AppRoot
 import app.musicplayer.ui.theme.AppTheme
+import app.musicplayer.update.Updater
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 class MainActivity : ComponentActivity() {
     private var hasPermission by mutableStateOf(false)
@@ -57,14 +61,20 @@ class MainActivity : ComponentActivity() {
 
     private fun checkGranted() = ContextCompat.checkSelfPermission(this, audioPermission) == PackageManager.PERMISSION_GRANTED
 
+    /** Android 9 and 10 change and delete files only with this; with reading already allowed it is granted without asking. */
+    private fun needsWrite() = Build.VERSION.SDK_INT <= 29 &&
+        ContextCompat.checkSelfPermission(this, Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(statusBarStyle = SystemBarStyle.dark(0), navigationBarStyle = SystemBarStyle.dark(0))
         val app = App.instance
         hasPermission = checkGranted()
-        if (!hasPermission) askPermissions() else app.repository.refresh()
+        if (hasPermission) app.repository.refresh()
+        if (!hasPermission || (savedInstanceState == null && needsWrite())) askPermissions()
         app.player.connect()
-        handleIntent(intent)
+        // Not again after a rotation or from Recents: it would restart the opened file or shuffle the queue anew
+        if (savedInstanceState == null && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) handleIntent(intent)
         lifecycleScope.launch { runCatching { BackupManager.runIfDue(this@MainActivity) } }
 
         setContent {
@@ -73,12 +83,39 @@ class MainActivity : ComponentActivity() {
                 if (hasPermission) AppRoot(openPlayerRequest, externalUri, shortcut) else PermissionScreen()
             }
         }
+        holdFirstFrameForSettings()
+    }
+
+    /** So the first frame isn't drawn with the default theme and tabs. Never for longer than the time limit. */
+    private fun holdFirstFrameForSettings() {
+        var ready = false
+        lifecycleScope.launch {
+            try { withTimeoutOrNull(SETTINGS_WAIT_MS) { App.instance.settings.awaitLoaded() } } finally { ready = true }
+        }
+        val content = findViewById<View>(android.R.id.content)
+        content.viewTreeObserver.addOnPreDrawListener(object : ViewTreeObserver.OnPreDrawListener {
+            override fun onPreDraw(): Boolean {
+                if (ready) content.viewTreeObserver.removeOnPreDrawListener(this)
+                return ready
+            }
+        })
+    }
+
+    override fun onStart() {
+        super.onStart()
+        visible = true
+    }
+
+    override fun onStop() {
+        visible = false
+        super.onStop()
     }
 
     private fun askPermissions() {
         val perms = buildList {
             add(audioPermission)
             if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)
+            if (Build.VERSION.SDK_INT <= 29) add(Manifest.permission.WRITE_EXTERNAL_STORAGE)
         }
         requestPermissions.launch(perms.toTypedArray())
     }
@@ -86,6 +123,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         if (!hasPermission && checkGranted()) { hasPermission = true; App.instance.repository.refresh() }
+        Updater.confirmPending(this)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -96,7 +134,10 @@ class MainActivity : ComponentActivity() {
     private fun handleIntent(intent: Intent?) {
         intent ?: return
         if (intent.getBooleanExtra(EXTRA_OPEN_PLAYER, false)) openPlayerRequest++
-        if (intent.action == Intent.ACTION_VIEW && intent.data != null) externalUri = intent.data
+        if (intent.action == Intent.ACTION_VIEW) intent.data?.let {
+            // The same file again: AppRoot only acts on a new value
+            if (it == externalUri) { App.instance.player.playUri(it); openPlayerRequest++ } else externalUri = it
+        }
         if (intent.action == android.provider.MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH) {
             shortcut = ("PLAY_SEARCH:" + intent.getStringExtra(android.app.SearchManager.QUERY).orEmpty()) to System.nanoTime()
         }
@@ -126,6 +167,12 @@ class MainActivity : ComponentActivity() {
     private fun hasAskedBefore() = getSharedPreferences("perm", 0).getBoolean("asked", false)
 
     companion object {
+        private const val SETTINGS_WAIT_MS = 500L
+
+        /** The app is on screen, so it may start activities. */
+        var visible = false
+            private set
+
         const val EXTRA_OPEN_PLAYER = "open_player"
         const val SHORTCUT_PREFIX = "app.musicplayer.shortcuts."
     }

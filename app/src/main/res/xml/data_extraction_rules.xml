@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Not restored on another phone: the queue and widget state hold that phone's song ids, the backup folder and
+     permission prompt depend on grants given there, and the covers can exceed the cloud backup's 25 MB. -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="sharedpref" path="queue.xml" />
+        <exclude domain="sharedpref" path="widget.xml" />
+        <exclude domain="sharedpref" path="backup.xml" />
+        <exclude domain="sharedpref" path="perm.xml" />
+        <exclude domain="file" path="covers" />
+        <exclude domain="file" path="extra_formats.json" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="sharedpref" path="queue.xml" />
+        <exclude domain="sharedpref" path="widget.xml" />
+        <exclude domain="sharedpref" path="backup.xml" />
+        <exclude domain="sharedpref" path="perm.xml" />
+        <exclude domain="file" path="covers" />
+        <exclude domain="file" path="extra_formats.json" />
+    </device-transfer>
+</data-extraction-rules>

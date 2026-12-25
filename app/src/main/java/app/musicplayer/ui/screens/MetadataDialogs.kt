@@ -46,6 +46,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.musicplayer.data.OnlineMetadata
 import app.musicplayer.ui.components.Artwork
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -60,12 +61,17 @@ fun TagSearchDialog(initialQuery: String, onPick: (OnlineMetadata.TagMatch) -> U
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var run by remember { mutableIntStateOf(0) }
+    var picking by remember { mutableStateOf(false) }
     LaunchedEffect(run, source) {
-        if (query.isBlank()) { error = "Enter a title or artist to search"; return@LaunchedEffect }
+        if (query.isBlank()) { loading = false; error = "Enter a title or artist to search"; return@LaunchedEffect }
         loading = true; error = null
         runCatching { OnlineMetadata.searchTags(query.trim(), source) }
             .onSuccess { results = it; if (it.isEmpty()) error = "No tag matches found" }
-            .onFailure { e -> android.util.Log.w("OnlineMetadata", "tag search failed", e); results = emptyList(); error = "Couldn't reach tag sources" }
+            .onFailure { e ->
+                // A newer search replaced this one: it says nothing about the sources
+                if (e is CancellationException) throw e
+                android.util.Log.w("OnlineMetadata", "tag search failed", e); results = emptyList(); error = "Couldn't reach tag sources"
+            }
         loading = false
     }
     AlertDialog(
@@ -92,7 +98,8 @@ fun TagSearchDialog(initialQuery: String, onPick: (OnlineMetadata.TagMatch) -> U
                         else -> LazyColumn {
                             items(results.orEmpty()) { m ->
                                 Row(
-                                    Modifier.fillMaxWidth().clickable {
+                                    Modifier.fillMaxWidth().clickable(enabled = !picking) {
+                                        picking = true
                                         scope.launch { onPick(OnlineMetadata.details(m)) }
                                     }.padding(vertical = 8.dp),
                                     verticalAlignment = Alignment.CenterVertically,
@@ -128,10 +135,14 @@ fun CoverSearchDialog(album: String, artist: String, onPick: (ByteArray) -> Unit
     var error by remember { mutableStateOf<String?>(null) }
     var selected by remember { mutableStateOf<OnlineMetadata.Cover?>(null) }
     var downloading by remember { mutableStateOf(false) }
+    var downloadFailed by remember { mutableStateOf(false) }
     LaunchedEffect(album, artist) {
         runCatching { OnlineMetadata.searchCovers(album, artist) }
             .onSuccess { covers = it; if (it.isEmpty()) error = "No cover art found" }
-            .onFailure { e -> android.util.Log.w("OnlineMetadata", "cover search failed", e); covers = emptyList(); error = "Couldn't reach Cover Art Archive" }
+            .onFailure { e ->
+                if (e is CancellationException) throw e
+                android.util.Log.w("OnlineMetadata", "cover search failed", e); covers = emptyList(); error = "Couldn't reach Cover Art Archive"
+            }
     }
     AlertDialog(
         onDismissRequest = onClose,
@@ -140,6 +151,7 @@ fun CoverSearchDialog(album: String, artist: String, onPick: (ByteArray) -> Unit
             Column {
                 Text("from MusicBrainz Cover Art Archive", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.height(8.dp))
+                if (downloadFailed) Text("Couldn't download cover", color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(bottom = 8.dp))
                 Box(Modifier.fillMaxWidth().heightIn(min = 120.dp, max = 420.dp), contentAlignment = Alignment.Center) {
                     when {
                         error != null -> Text(error!!, textAlign = TextAlign.Center)
@@ -168,11 +180,11 @@ fun CoverSearchDialog(album: String, artist: String, onPick: (ByteArray) -> Unit
         confirmButton = {
             TextButton(enabled = selected != null && !downloading, onClick = {
                 val c = selected ?: return@TextButton
-                downloading = true
+                downloading = true; downloadFailed = false
                 scope.launch {
                     runCatching { withContext(Dispatchers.IO) { OnlineMetadata.download(c.imageUrl) } }
                         .onSuccess { onPick(it); onClose() }
-                        .onFailure { error = "Couldn't download cover" }
+                        .onFailure { if (it is CancellationException) throw it; downloadFailed = true }
                     downloading = false
                 }
             }) { Text(if (downloading) "Downloading…" else "Use cover") }

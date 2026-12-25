@@ -39,6 +39,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -49,13 +50,18 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.musicplayer.App
+import app.musicplayer.data.Album
+import app.musicplayer.data.Artist
 import app.musicplayer.data.HomeRow
 import app.musicplayer.data.Insights
+import app.musicplayer.data.Library
 import app.musicplayer.data.Mix
 import app.musicplayer.data.Song
 import app.musicplayer.ui.ListKind
@@ -66,12 +72,58 @@ import app.musicplayer.ui.components.ArtistGridItem
 import app.musicplayer.ui.components.Artwork
 import app.musicplayer.ui.components.EmptyState
 import app.musicplayer.ui.components.SectionHeader
+import app.musicplayer.ui.components.rememberArt
 import java.util.Calendar
 import kotlin.math.cos
 import kotlin.math.sin
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /** Mixes generated for the current day, shared with the mix detail list. */
 object MixHolder { var mixes: List<Mix> = emptyList() }
+
+/** The rows of Home that take going through the library and the history. */
+private class HomeData(
+    val mixes: List<Mix> = emptyList(),
+    val dailyMixes: List<Mix> = emptyList(),
+    val hiddenGems: List<Song> = emptyList(),
+    val onRepeat: List<Song> = emptyList(),
+    val trending: List<Song> = emptyList(),
+    val recentlyAdded: List<Song> = emptyList(),
+    val recentAlbums: List<Album> = emptyList(),
+    val recentArtists: List<Artist> = emptyList(),
+    val topSongs: List<Song> = emptyList(),
+    val topAlbums: List<Pair<Album, Int>> = emptyList(),
+    val topArtists: List<Pair<Artist, Int>> = emptyList(),
+    val forgotten: List<Song> = emptyList(),
+    val stats: Insights.Stats? = null,
+)
+
+/** Only the rows that are shown are worked out. */
+private fun homeData(lib: Library, events: List<PlayEvent>, rows: List<HomeRow>, addedDays: Int): HomeData {
+    fun <T> row(row: HomeRow, make: () -> List<T>): List<T> = if (row in rows) make() else emptyList()
+    return HomeData(
+        mixes = row(HomeRow.MIXES) { Insights.mixes(events, lib) },
+        dailyMixes = row(HomeRow.DAILY_MIXES) { Insights.dailyMixes(events, lib) },
+        hiddenGems = row(HomeRow.HIDDEN_GEMS) { Insights.hiddenGems(events, lib) },
+        onRepeat = row(HomeRow.ON_REPEAT) { Insights.onRepeat(events, lib) },
+        trending = row(HomeRow.TRENDING) { Insights.trendingUp(events, lib) },
+        recentlyAdded = row(HomeRow.RECENTLY_ADDED) {
+            val cutoff = System.currentTimeMillis() - addedDays * 86_400_000L
+            lib.songs.filter { it.dateAdded >= cutoff }.sortedByDescending { it.dateAdded }.ifEmpty { lib.songs.sortedByDescending { it.dateAdded } }.take(20)
+        },
+        recentAlbums = row(HomeRow.RECENT_ALBUMS) { Insights.recentAlbums(events, lib) },
+        recentArtists = row(HomeRow.RECENT_ARTISTS) { Insights.recentArtists(events, lib) },
+        topSongs = row(HomeRow.TOP_TRACKS) { Insights.mostPlayed(events, lib, 20) },
+        topAlbums = row(HomeRow.TOP_ALBUMS) { Insights.topAlbums(events, lib) },
+        topArtists = row(HomeRow.TOP_ARTISTS) { Insights.topArtists(events, lib) },
+        forgotten = row(HomeRow.FORGOTTEN) { Insights.forgotten(events, lib, 20) },
+        stats = if (HomeRow.STATS in rows && events.isNotEmpty()) Insights.stats(events, lib, 30) else null,
+    )
+}
+
+// Kept for the next visit, so that Home comes back as it was left, at the same scroll position
+private var lastHome = HomeData()
 
 @Composable
 fun HomeScreen() {
@@ -81,32 +133,36 @@ fun HomeScreen() {
     val events by app.events.collectAsState()
     val settings by app.settings.state.collectAsState()
     val playlists by app.playlists.playlists.collectAsState()
-    val pinned by app.db.dao().pinned().collectAsState(initial = emptyList())
+    val pinned by remember { app.db.dao().pinned() }.collectAsState(initial = emptyList())
 
     if (lib.loaded && lib.songs.isEmpty()) {
         EmptyState(Icons.Default.LibraryMusic, "No songs present", "Add music to your device and use Scan media from the menu.")
         return
     }
 
-    val mixes = remember(lib, events.size) { Insights.mixes(events, lib) }
-    val dailyMixes = remember(lib, events.size) { Insights.dailyMixes(events, lib) }
-    remember(mixes, dailyMixes) { MixHolder.mixes = mixes + dailyMixes; 0 }
-    val hiddenGems = remember(lib, events.size) { Insights.hiddenGems(events, lib) }
-    val onRepeat = remember(lib, events.size) { Insights.onRepeat(events, lib) }
-    val trending = remember(lib, events.size) { Insights.trendingUp(events, lib) }
-    val favIds by app.db.dao().favoriteIds().collectAsState(initial = emptyList())
-    val favSet by app.player.favorites.collectAsState()
-    val favorites = remember(lib, favIds, favSet) { favIds.filter { it in favSet }.mapNotNull { lib.byId[it] }.reversed().take(20) }
-    val recentlyAdded = remember(lib, settings.lastAddedIntervalDays) {
-        val cutoff = System.currentTimeMillis() - settings.lastAddedIntervalDays * 86_400_000L
-        lib.songs.filter { it.dateAdded >= cutoff }.sortedByDescending { it.dateAdded }.ifEmpty { lib.songs.sortedByDescending { it.dateAdded } }.take(20)
+    val data by produceState(lastHome, lib, events, settings.homeRows, settings.lastAddedIntervalDays) {
+        value = withContext(Dispatchers.Default) { homeData(lib, events, settings.homeRows, settings.lastAddedIntervalDays) }
+        lastHome = value
+        MixHolder.mixes = value.mixes + value.dailyMixes
     }
-    val recentAlbums = remember(lib, events) { Insights.recentAlbums(events, lib) }
-    val recentArtists = remember(lib, events) { Insights.recentArtists(events, lib) }
-    val topSongs = remember(lib, events) { Insights.mostPlayed(events, lib, 20) }
-    val topAlbums = remember(lib, events) { Insights.topAlbums(events, lib) }
-    val topArtists = remember(lib, events) { Insights.topArtists(events, lib) }
-    val forgotten = remember(lib, events) { Insights.forgotten(events, lib, 20) }
+    val favIds by remember { app.db.dao().favoriteIds() }.collectAsState(initial = emptyList())
+    val favSet by app.player.favorites.collectAsState()
+    // Newest first, as the ids come
+    val favorites = remember(lib, favIds, favSet) { favIds.filter { it in favSet }.mapNotNull { lib.byId[it] }.take(20) }
+
+    val mixes = data.mixes
+    val dailyMixes = data.dailyMixes
+    val hiddenGems = data.hiddenGems
+    val onRepeat = data.onRepeat
+    val trending = data.trending
+    val recentlyAdded = data.recentlyAdded
+    val recentAlbums = data.recentAlbums
+    val recentArtists = data.recentArtists
+    val topSongs = data.topSongs
+    val topAlbums = data.topAlbums
+    val topArtists = data.topArtists
+    val forgotten = data.forgotten
+    val stats = data.stats
 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 20.dp)) {
         settings.homeRows.forEach { row ->
@@ -139,22 +195,22 @@ fun HomeScreen() {
                     SectionHeader("Favorites", onSeeAll = { actions.navigate(Routes.list(ListKind.FAVORITES)) })
                     SongChipGrid(favorites)
                 }
-                HomeRow.STATS -> if (events.isNotEmpty()) item(key = "stats") { StatsCard(events) { actions.navigate(Routes.STATS) } }
+                HomeRow.STATS -> if (stats != null) item(key = "stats") { StatsCard(stats) { actions.navigate(Routes.STATS) } }
                 HomeRow.PINNED -> if (pinned.isNotEmpty()) item(key = "pinned") {
                     SectionHeader("Pinned")
                     LazyRow(contentPadding = PaddingValues(horizontal = 19.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                         items(pinned, key = { it.type + it.key }) { p ->
                             when (p.type) {
-                                "album" -> lib.album(p.key.toLong())?.let { AlbumGridItem(it, Modifier.width(142.dp)) }
+                                "album" -> p.key.toLongOrNull()?.let(lib::album)?.let { AlbumGridItem(it, Modifier.width(142.dp)) }
                                 "artist" -> lib.artist(p.key)?.let { ArtistGridItem(it, Modifier.width(125.dp)) }
-                                "playlist" -> playlists.firstOrNull { it.id == p.key.toLong() }?.let { pl ->
+                                "playlist" -> playlists.firstOrNull { it.id == p.key.toLongOrNull() }?.let { pl ->
                                     PlaylistTile(pl.name, pl.artUri, Modifier.width(142.dp)) { actions.navigate(Routes.playlist(pl.id)) }
                                 }
                                 "folder" -> lib.folders.filter { it.path.trimEnd('/') == p.key || it.path.startsWith(p.key + "/") }.flatMap { it.songs }.takeIf { it.isNotEmpty() }?.let { fs ->
-                                    PlaylistTile(p.key.substringAfterLast('/'), fs.first().artUri, Modifier.width(142.dp), "${fs.size} ${if (fs.size == 1) "Song" else "Songs"}") { actions.navigate(Routes.folder(p.key)) }
+                                    PlaylistTile(p.key.substringAfterLast('/'), rememberArt(fs.first()) { fs.first().artUri }, Modifier.width(142.dp), "${fs.size} ${if (fs.size == 1) "Song" else "Songs"}") { actions.navigate(Routes.folder(p.key)) }
                                 }
-                                "song" -> lib.byId[p.key.toLong()]?.let { s ->
-                                    PlaylistTile(s.title, s.artUri, Modifier.width(142.dp), s.artist) { app.player.play(listOf(s)) }
+                                "song" -> p.key.toLongOrNull()?.let { lib.byId[it] }?.let { s ->
+                                    PlaylistTile(s.title, rememberArt(s) { s.artUri }, Modifier.width(142.dp), s.artist) { app.player.play(listOf(s)) }
                                 }
                             }
                         }
@@ -219,7 +275,7 @@ private fun Shortcut(icon: ImageVector, label: String, bg: Color, fg: Color, onC
     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(80.dp).clickable(onClick = onClick)) {
         Box(Modifier.size(56.dp).clip(CircleShape).background(bg), contentAlignment = Alignment.Center) { Icon(icon, label, tint = fg, modifier = Modifier.size(25.dp)) }
         Spacer(Modifier.height(8.dp))
-        Text(label, style = MaterialTheme.typography.bodyMedium, maxLines = 1)
+        Text(label, style = MaterialTheme.typography.bodyMedium, maxLines = 2, textAlign = TextAlign.Center)
     }
 }
 
@@ -286,18 +342,20 @@ private fun MixCard(mix: Mix, onClick: () -> Unit) {
 fun SongChipGrid(songs: List<Song>) {
     val app = App.instance
     val actions = LocalActions.current
+    // Room for the two lines of text, which grow with the system's font size
+    val cell = maxOf(64.dp, (16 + 44 * LocalDensity.current.fontScale).dp)
     LazyHorizontalGrid(
-        rows = GridCells.Fixed(2), modifier = Modifier.height(160.dp),
+        rows = GridCells.Fixed(2), modifier = Modifier.height(cell * 2 + 32.dp),
         contentPadding = PaddingValues(start = 19.dp, end = 19.dp, top = 8.dp, bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         items(songs, key = { it.id }) { s ->
             Surface(
                 shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surfaceContainer,
-                modifier = Modifier.width(198.dp).height(64.dp),
+                modifier = Modifier.width(198.dp).height(cell),
                 onClick = { app.player.play(songs, songs.indexOf(s)) },
             ) {
                 Row(Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Artwork(s.artUri, Modifier.size(48.dp), RoundedCornerShape(12.dp))
+                    Artwork(rememberArt(s) { s.artUri }, Modifier.size(48.dp), RoundedCornerShape(12.dp))
                     Spacer(Modifier.width(10.dp))
                     Column(Modifier.weight(1f)) {
                         Text(s.title, style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp, letterSpacing = 0.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -323,9 +381,7 @@ fun PlaylistTile(title: String, art: Any?, modifier: Modifier = Modifier, subtit
 
 /** Home "Listening stats" row: this month's plays, listening time, tracks explored and top track. */
 @Composable
-private fun StatsCard(events: List<PlayEvent>, onClick: () -> Unit) {
-    val lib by App.instance.repository.library.collectAsState()
-    val stats = remember(events.size, lib) { Insights.stats(events, lib, 30) }
+private fun StatsCard(stats: Insights.Stats, onClick: () -> Unit) {
     val top = stats.topSongs.firstOrNull()?.first
     Surface(onClick = onClick, shape = RoundedCornerShape(26.dp), color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth().padding(horizontal = 19.dp, vertical = 10.dp)) {
         Column(Modifier.padding(20.dp)) {
@@ -341,7 +397,7 @@ private fun StatsCard(events: List<PlayEvent>, onClick: () -> Unit) {
                 }
             }
             if (top != null) Row(Modifier.padding(top = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                Artwork(top.artUri, Modifier.size(44.dp), RoundedCornerShape(10.dp))
+                Artwork(rememberArt(top) { top.artUri }, Modifier.size(44.dp), RoundedCornerShape(10.dp))
                 Spacer(Modifier.width(12.dp))
                 Column {
                     Text("TOP TRACK", fontFamily = MonoFamily, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

@@ -23,6 +23,21 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.input.pointer.pointerInput
+import android.content.SharedPreferences
+import android.text.format.DateUtils
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
+import app.musicplayer.ui.components.ArtistImages
+import app.musicplayer.ui.screens.eqGainsFor
+import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.zIndex
 import androidx.compose.material.icons.filled.Add
@@ -122,13 +137,13 @@ private data class Entry(val icon: ImageVector, val title: String, val summary: 
 private val SECTIONS = listOf(
     "Look & feel" to listOf(
         Entry(Icons.Outlined.Palette, "Themes & Colors", "Change theme, accent color and highlight color", "themes", "theme dark light amoled material you palette color"),
-        Entry(Icons.Outlined.PlayCircle, "Now playing", "Themes, extra controls, display content, lockscreen", "nowplaying", "now playing theme volume song info extra controls"),
+        Entry(Icons.Outlined.PlayCircle, "Now playing", "Themes, extra controls and display content", "nowplaying", "now playing theme volume song info extra controls"),
         Entry(Icons.Outlined.Dashboard, "Customization", "Home tabs, details page", "customization", "tabs home rows see all"),
     ),
     "Content" to listOf(
         Entry(Icons.Outlined.LibraryMusic, "Library", "Multiple artists and genres, Filters, navigation", "library", "blacklist whitelist folders separators symbols split artists genres singles duration range filter album artist"),
         Entry(Icons.AutoMirrored.Filled.QueueMusic, "Playlists", "Recently added and recently played playlist duration, import and export", "playlists", "playlist export last added recently played"),
-        Entry(Icons.Outlined.Image, "Images", "Enable image caching, metadata download etc", "images", "cache images mediastore artwork metadata lockscreen blur"),
+        Entry(Icons.Outlined.Image, "Images", "Artwork, metadata downloads and the image cache", "images", "cache images mediastore artwork metadata"),
     ),
     "Playback" to listOf(
         Entry(Icons.Outlined.VolumeUp, "Audio", "Fade audio, replay gain, gapless playback etc", "audio", "fade crossfade gapless replaygain equalizer auto play headset ducking"),
@@ -143,7 +158,7 @@ private val SECTIONS = listOf(
 fun SettingsScreen() {
     val actions = LocalActions.current
     var query by rememberSaveable { mutableStateOf("") }
-    fun open(e: Entry) = actions.navigate(if (e.page == "about") Routes.ABOUT else Routes.settings(e.page))
+    fun open(page: String) = actions.navigate(when (page) { "about" -> Routes.ABOUT; "equalizer" -> Routes.EQUALIZER; else -> Routes.settings(page) })
     SettingsPageScaffold("Settings") {
         item {
             Surface(shape = RoundedCornerShape(50), color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp).height(52.dp)) {
@@ -161,10 +176,19 @@ fun SettingsScreen() {
             }
         }
         val q = query.trim()
-        SECTIONS.forEach { (section, entries) ->
-            val shown = if (q.isEmpty()) entries else entries.filter { (it.title + " " + it.summary + " " + it.keywords).contains(q, true) }
-            if (shown.isNotEmpty()) group(section) {
-                shown.forEachIndexed { i, e -> if (i > 0) Divider(); NavRow(e.icon, e.title, e.summary) { open(e) } }
+        if (q.isEmpty()) SECTIONS.forEach { (section, entries) ->
+            group(section) {
+                entries.forEachIndexed { i, e -> if (i > 0) Divider(); NavRow(e.icon, e.title, e.summary) { open(e.page) } }
+            }
+        } else {
+            val pages = SECTIONS.flatMap { it.second }.filter { (it.title + " " + it.summary + " " + it.keywords).contains(q, true) }
+            val settings = findSettings(q).filter { Build.VERSION.SDK_INT >= 31 || it.title != "Use system Material You" }
+            if (pages.isEmpty() && settings.isEmpty()) item { Text("No settings match", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(20.dp)) }
+            if (settings.isNotEmpty()) group("Settings") {
+                settings.forEachIndexed { i, hit -> if (i > 0) Divider(); ClickRow(hit.title, "In ${PAGE_TITLES[hit.page]}") { open(hit.page) } }
+            }
+            if (pages.isNotEmpty()) group("Pages") {
+                pages.forEachIndexed { i, e -> if (i > 0) Divider(); NavRow(e.icon, e.title, e.summary) { open(e.page) } }
             }
         }
     }
@@ -223,7 +247,7 @@ private fun NowPlayingPage() {
     val s by app.settings.state.collectAsState()
     SettingsPageScaffold("Now playing", "How the now-playing screen looks and what controls it shows.") {
         group(null) {
-            var themeOpen by remember { mutableStateOf(false) }
+            var themeOpen by rememberSaveable { mutableStateOf(false) }
             ClickRow("Now Playing Theme", null, s.nowPlayingTheme.title, dropdown = true) { themeOpen = true }
             if (themeOpen) NowPlayingThemeDialog(s.nowPlayingTheme, { themeOpen = false }) { app.settings.setNowPlayingTheme(it); themeOpen = false }
             Divider()
@@ -241,8 +265,8 @@ private fun CustomizationPage() {
     val app = App.instance
     val actions = LocalActions.current
     val s by app.settings.state.collectAsState()
-    var tabsOpen by remember { mutableStateOf(false) }
-    var rowsOpen by remember { mutableStateOf(false) }
+    var tabsOpen by rememberSaveable { mutableStateOf(false) }
+    var rowsOpen by rememberSaveable { mutableStateOf(false) }
     if (tabsOpen) SlotSheet(
         "Tab bar", "Five fit at the bottom of every screen. Drag to reorder. Tap − to hide, + to show.",
         BottomTab.entries.map { it to it.title }, s.tabs, max = 5, fullMessage = "Tab bar is full. Hide one to add another.",
@@ -303,7 +327,7 @@ private fun <T> SlotSheet(
 ) {
     val actions = LocalActions.current
     val label = all.toMap()
-    var on by remember { mutableStateOf(current.filter { it in label }) }
+    var on by rememberSaveable { mutableStateOf(current.filter { it in label }) }
     var dragFrom by remember { mutableStateOf(-1) }
     var dragOffset by remember { mutableStateOf(0f) }
     val rowPx = with(androidx.compose.ui.platform.LocalDensity.current) { 64.dp.toPx() }
@@ -322,8 +346,11 @@ private fun <T> SlotSheet(
                     modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp).height(58.dp).zIndex(if (dragging) 1f else 0f)
                         .then(if (dragging) Modifier.offset { androidx.compose.ui.unit.IntOffset(0, dragOffset.roundToInt()) } else Modifier),
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 6.dp, end = 6.dp)) {
-                        Icon(Icons.Default.DragHandle, "Drag to reorder", modifier = Modifier.padding(8.dp).pointerInput(i, on) {
+                    val moves = listOfNotNull(("Move up" to i - 1).takeIf { i > 0 }, ("Move down" to i + 1).takeIf { i < on.lastIndex }).map { (name, to) ->
+                        CustomAccessibilityAction(name) { on = on.toMutableList().apply { add(to, removeAt(i)) }; true }
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.semantics(mergeDescendants = true) { customActions = moves }.padding(start = 2.dp, end = 6.dp)) {
+                        Icon(Icons.Default.DragHandle, "Drag to reorder", modifier = Modifier.pointerInput(i, on) {
                             detectDragGestures(
                                 onDragStart = { dragFrom = i; dragOffset = 0f },
                                 onDragEnd = {
@@ -333,7 +360,7 @@ private fun <T> SlotSheet(
                                 },
                                 onDragCancel = { dragFrom = -1; dragOffset = 0f },
                             ) { ch, d -> ch.consume(); dragOffset += d.y }
-                        })
+                        }.padding(12.dp))
                         Column(Modifier.weight(1f)) {
                             Text("SLOT %02d".format(i + 1), fontFamily = MonoFamily, fontSize = 10.sp, letterSpacing = 1.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Text(label[item].orEmpty(), style = MaterialTheme.typography.titleMedium)
@@ -365,14 +392,16 @@ private fun <T> SlotSheet(
 
 private fun sepList(seps: String) = seps.toList().joinToString(" ")
 
+private val SYMBOL_NAMES = mapOf(',' to "Comma", '&' to "Ampersand", ';' to "Semicolon", '/' to "Slash", '|' to "Vertical bar", '+' to "Plus", '\u00B7' to "Middle dot")
+
 @Composable
 private fun LibraryPage() {
     val app = App.instance
     val actions = LocalActions.current
     val s by app.settings.state.collectAsState()
     val blacklist by app.db.dao().blacklist().collectAsState(initial = emptyList())
-    var editSep by remember { mutableStateOf<Boolean?>(null) } // true = artists, false = genres
-    var extraFolders by remember { mutableStateOf(false) }
+    var editSep by rememberSaveable { mutableStateOf<Boolean?>(null) } // true = artists, false = genres
+    var extraFolders by rememberSaveable { mutableStateOf(false) }
     SettingsPageScaffold("Library", "What surfaces in your library, and how artists and genres are grouped.") {
         group("Multiple artists") {
             SwitchRow("Multiple artists support", "Split artist and album-artist tags with (${sepList(s.artistSeparators)}) separators.", s.multipleArtists, onChange = app.settings::setMultipleArtists)
@@ -414,10 +443,10 @@ private fun SeparatorSheet(artists: Boolean, onDismiss: () -> Unit) {
     val actions = LocalActions.current
     val s by app.settings.state.collectAsState()
     val chars = listOf(',', '&', ';', '/', '|', '+', '\u00B7')
-    var sel by remember { mutableStateOf((if (artists) s.artistSeparators else s.genreSeparators).toList()) }
-    var words by remember { mutableStateOf((if (artists) s.artistWords else s.genreWords).split('|').filter { it.isNotBlank() }) }
-    var tab by remember { mutableStateOf(0) }
-    var newWord by remember { mutableStateOf("") }
+    var sel by rememberSaveable { mutableStateOf((if (artists) s.artistSeparators else s.genreSeparators).toList()) }
+    var words by rememberSaveable { mutableStateOf((if (artists) s.artistWords else s.genreWords).split('|').filter { it.isNotBlank() }) }
+    var tab by rememberSaveable { mutableStateOf(0) }
+    var newWord by rememberSaveable { mutableStateOf("") }
     val lib by app.repository.library.collectAsState()
     val sample = remember(lib) {
         val all = if (artists) lib.songs.map { it.artist } else lib.songs.map { it.genre }
@@ -437,7 +466,9 @@ private fun SeparatorSheet(artists: Boolean, onDismiss: () -> Unit) {
                     chars.forEach { c ->
                         val on = c in sel
                         Surface(shape = RoundedCornerShape(14.dp), color = if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHighest,
-                            modifier = Modifier.size(52.dp).clip(RoundedCornerShape(14.dp)).clickable { sel = if (on) sel - c else sel + c }) {
+                            modifier = Modifier.size(52.dp).clip(RoundedCornerShape(14.dp))
+                                .toggleable(value = on, role = Role.Checkbox) { sel = if (on) sel - c else sel + c }
+                                .semantics { contentDescription = SYMBOL_NAMES[c] ?: "$c" }) {
                             Box(contentAlignment = Alignment.Center) { Text("$c", fontSize = 20.sp, color = if (on) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold) }
                         }
                     }
@@ -549,29 +580,23 @@ private fun ImagesPage() {
     val actions = LocalActions.current
     val ctx = LocalContext.current
     val s by app.settings.state.collectAsState()
-    SettingsPageScaffold("Images", "Album artwork, metadata downloads, and what shows on the lock screen.") {
+    SettingsPageScaffold("Images", "Album artwork and metadata downloads.") {
         group("Storage") {
-            SwitchRow("Cache images", "Faster loading of images but will increase app size due to caching.", s.cacheImages, onChange = app.settings::setCacheImages)
-            Divider()
             ClickRow("Clear image cache", "Remove downloaded artist images and cached artwork") {
-                coil3.SingletonImageLoader.get(ctx).let { it.memoryCache?.clear(); it.diskCache?.clear() }
-                ctx.getSharedPreferences("artist_meta", 0).edit().clear().apply()
-                actions.toast("Image cache cleared")
+                val loader = coil3.SingletonImageLoader.get(ctx)
+                val songArt = File(ctx.cacheDir, "song_art")
+                loader.memoryCache?.clear()
+                ArtistImages.clearCache()
+                app.scope.launch {
+                    withContext(Dispatchers.IO) { loader.diskCache?.clear(); songArt.deleteRecursively() }
+                    actions.toast("Image cache cleared")
+                }
             }
         }
         group("Metadata") {
             SwitchRow("Use MediaStore provided artworks", "Faster artwork loading time, but can show incorrect artwork", s.mediaStoreArt, onChange = app.settings::setMediaStoreArt)
             Divider()
-            ChoiceRow("Auto download metadata", "Auto download metadata(artist images, artist bio etc)", listOf(0 to "Always", 1 to "Only Wifi", 2 to "Never"), s.autoDownloadMeta, onSelect = app.settings::setAutoDownloadMeta)
-        }
-        item {
-            Text("Adds album art to the media notification and controls. It may not appear on the lock screen itself on Android 11 and newer.",
-                style = RowSummary, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 22.dp, end = 22.dp, top = 18.dp))
-        }
-        group("Lockscreen") {
-            SwitchRow("Lockscreen album art", "Show album art on the lockscreen", s.lockscreenArt, onChange = app.settings::setLockscreenArt)
-            Divider()
-            SwitchRow("Blur album cover", "Blur album art on the lockscreen", s.blurLockscreen, enabled = s.lockscreenArt, onChange = app.settings::setBlurLockscreen)
+            ChoiceRow("Auto download metadata", "Auto download metadata (artist images, artist bio etc)", listOf(0 to "Always", 1 to "Only Wifi", 2 to "Never"), s.autoDownloadMeta, onSelect = app.settings::setAutoDownloadMeta)
         }
     }
 }
@@ -581,48 +606,45 @@ private fun AudioPage() {
     val app = App.instance
     val actions = LocalActions.current
     val s by app.settings.state.collectAsState()
-    SettingsPageScaffold("Audio", "How tracks crossfade, duck for system sounds, and which engine decodes them.") {
+    SettingsPageScaffold("Audio", "How tracks crossfade, duck for system sounds, and which audio engine is used.") {
         group("Playback") {
-            StepSliderRow("Fade music on play / pause", "Smooth fade in/out instead of cutting abruptly.", listOf(0, 250, 500, 750, 1000), listOf("OFF", "250", "500", "750", "1000"), s.fadeMs, badge = "BETA", onChange = app.settings::setFade)
+            StepSliderRow("Fade music on play / pause", "Smooth fade when you play or pause with the app's own buttons.", listOf(0, 250, 500, 750, 1000), listOf("OFF", "250", "500", "750", "1000"), s.fadeMs, badge = "BETA", onChange = app.settings::setFade)
             Divider()
             StepSliderRow("Crossfade", "Overlap the end of one track with the start of the next.", listOf(0, 3, 6, 9, 12), listOf("OFF", "3s", "6s", "9s", "12s"), s.crossfadeSec, badge = "BETA", onChange = app.settings::setCrossfade)
             Divider()
-            SwitchRow(
-                "Gapless playback",
-                if (s.engine == "system") "Switch to the Enhanced engine for fully gapless track changes." else "Remove gaps of silence between the tracks. Might cause playback issues on some devices.",
-                s.gapless, onChange = app.settings::setGapless,
-            )
+            SwitchRow("Gapless playback", "Trim the silence at the very start and end of songs. Nothing inside a song is cut.", s.gapless, onChange = app.settings::setGapless)
             Divider()
             SwitchRow("Keep shuffle mode", "Shuffle mode won't turn off when playing a new list of songs.", s.keepShuffle, onChange = app.settings::setKeepShuffle)
         }
         group(null) {
-            ClickRow("Equalizer", "Tune EQ bands, bass boost, reverb, and virtualizer.") { actions.navigate(Routes.EQUALIZER) }
+            ClickRow("Equalizer", "Tune EQ bands, bass boost, surround sound and headphone correction.") { actions.navigate(Routes.EQUALIZER) }
         }
         group("Engine") {
-            ChoiceRow("Playback engine", "Select the Enhanced engine for best quality and broadest format support.", listOf("enhanced" to "Enhanced", "system" to "System (MediaPlayer)"), s.engine,
+            ChoiceRow("Playback engine", "Which equalizer and sound effects are applied to your music.", listOf("enhanced" to "Enhanced", "system" to "System"), s.engine,
                 descriptions = mapOf(
-                    "system" to "Android's built-in player. Lightweight, but supports fewer formats and no equalizer.",
-                    "enhanced" to "Best audio quality, with the equalizer, gapless playback, and broad format support.",
+                    "system" to "Your phone's built-in equalizer and effects (\u00B112 dB). No headphone correction.",
+                    "enhanced" to "The app's own equalizer and effects (\u00B115 dB), with headphone correction.",
                 ), onSelect = app.settings::setEngine)
             Divider()
             SwitchRow("Custom decoder", "Plays Monkey's Audio (APE), WavPack and DSD (DSF, DFF) files. Restart to apply.", s.customDecoder, onChange = app.settings::setCustomDecoder)
             Divider()
-            val bands = s.eqBands.split(',').count { it.isNotBlank() }.let { if (it in listOf(10, 16, 32)) it else 10 }
+            val stored = s.eqBands.split(',').mapNotNull { it.toIntOrNull() }
+            val bands = stored.size.takeIf { it in listOf(10, 16, 32) } ?: 10
             ChoiceRow("EQ Band Count", "More bands = finer tone control, slightly more CPU.", listOf(10 to "10 Bands", 16 to "16 Bands", 32 to "32 Bands"), bands) { n ->
-                if (n != bands) { app.settings.setEqBands(List(n) { 0 }); app.settings.setEqPreset("Flat") }
+                if (n != bands) app.settings.setEqBands(eqGainsFor(n, stored, s.eqPreset))
             }
         }
         group("ReplayGain") {
             ChoiceRow("ReplayGain source mode", "Normalize track-to-track loudness.", listOf(0 to "None", 1 to "Track", 2 to "Album"), s.replayGainMode, onSelect = app.settings::setReplayGainMode)
             Divider()
-            var preampOpen by remember { mutableStateOf(false) }
+            var preampOpen by rememberSaveable { mutableStateOf(false) }
             ClickRow("ReplayGain preamp", "Set preamp when ReplayGain is enabled", "${dbLabel(s.replayGainPreamp)} / ${dbLabel(s.replayGainPreampUntagged)}", dropdown = true) { preampOpen = true }
             if (preampOpen) PreampSheet(s.replayGainPreamp, s.replayGainPreampUntagged) { preampOpen = false }
         }
         group("Misc") {
             SwitchRow("Lower volume on focal loss", "Lower the volume when a system sound is played or a notification is received", s.duckOnFocusLoss, onChange = app.settings::setDuck)
             Divider()
-            SwitchRow("Auto play", "Start playing immediately when a wired headset or bluetooth audio device is plugged in.", s.autoPlay, onChange = app.settings::setAutoPlay)
+            SwitchRow("Auto play", "Resume when wired or USB headphones, or Bluetooth audio, connect, while the app is open or was paused in the last 10 minutes.", s.autoPlay, onChange = app.settings::setAutoPlay)
         }
     }
 }
@@ -630,7 +652,7 @@ private fun AudioPage() {
 /** "Now Playing Theme": a carousel of live previews of every theme. */
 @Composable
 private fun NowPlayingThemeDialog(current: NowPlayingTheme, onDismiss: () -> Unit, onApply: (NowPlayingTheme) -> Unit) {
-    var sel by remember { mutableStateOf(current) }
+    var sel by rememberSaveable { mutableStateOf(current) }
     val accent = MaterialTheme.colorScheme.tertiary
     val bg = MaterialTheme.colorScheme.surfaceContainerHigh
     val listState = androidx.compose.foundation.lazy.rememberLazyListState(NowPlayingTheme.entries.indexOf(current).coerceAtLeast(0))
@@ -643,7 +665,7 @@ private fun NowPlayingThemeDialog(current: NowPlayingTheme, onDismiss: () -> Uni
                     items(NowPlayingTheme.entries.size) { i ->
                         val t = NowPlayingTheme.entries[i]
                         val on = t == sel
-                        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(132.dp).clip(RoundedCornerShape(20.dp)).clickable { sel = t }) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(132.dp).clip(RoundedCornerShape(20.dp)).selectable(selected = on, role = Role.RadioButton) { sel = t }) {
                             Box(Modifier.width(132.dp).height(236.dp).clip(RoundedCornerShape(20.dp))
                                 .border(if (on) 3.dp else 1.dp, if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(20.dp))) {
                                 NowPlayingBackground(t, null, accent, bg, Modifier.matchParentSize().background(bg))
@@ -695,6 +717,8 @@ private fun androidx.compose.foundation.layout.BoxScope.ThemeMock(t: NowPlayingT
 
 private fun dbLabel(v: Float) = "${if (v > 0) "+" else ""}${"%.1f".format(v)} dB"
 
+private fun halfDb(v: Float) = (v * 2).roundToInt() / 2f
+
 /** Two preamps, like the original: one for tracks with ReplayGain tags and one for tracks without. */
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
@@ -705,11 +729,12 @@ private fun PreampSheet(tagged: Float, untagged: Float, onDismiss: () -> Unit) {
             Text("ReplayGain preamp", style = MaterialTheme.typography.headlineMedium.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold))
             Text("Set preamp when ReplayGain is enabled", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp, bottom = 10.dp))
             listOf(Triple("With ReplayGain tags", tagged, app.settings::setReplayGainPreamp), Triple("Without ReplayGain tags", untagged, app.settings::setReplayGainPreampUntagged)).forEach { (label, v, set) ->
-                androidx.compose.foundation.layout.Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 14.dp)) {
-                    Text(label, style = RowTitle, modifier = Modifier.weight(1f))
-                    Text(dbLabel(v), fontFamily = MonoFamily, color = MaterialTheme.colorScheme.primary)
+                SavedSlider(label, v, -15f..15f, shown = { dbLabel(halfDb(it)) }, onSave = { set(halfDb(it)) }, steps = 59, live = true) { value ->
+                    androidx.compose.foundation.layout.Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 14.dp)) {
+                        Text(label, style = RowTitle, modifier = Modifier.weight(1f))
+                        Text(value, fontFamily = MonoFamily, color = MaterialTheme.colorScheme.primary)
+                    }
                 }
-                androidx.compose.material3.Slider(v, { set((it * 2).roundToInt() / 2f) }, valueRange = -15f..15f, steps = 59)
             }
         }
     }
@@ -723,7 +748,16 @@ private fun BackupPage() {
     val s by app.settings.state.collectAsState()
     val prefs = remember { ctx.getSharedPreferences("backup", 0) }
     var folder by remember { mutableStateOf(prefs.getString("folder", null)) }
-    var restoreUri by remember { mutableStateOf<Uri?>(null) }
+    var restoreUri by rememberSaveable { mutableStateOf<Uri?>(null) }
+    var enableAfterPick by rememberSaveable { mutableStateOf(false) }
+    var status by remember { mutableStateOf(backupStatus(ctx, prefs)) }
+    DisposableEffect(prefs) {
+        // An automatic backup can finish while the page is open
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { p, _ -> status = backupStatus(ctx, p) }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        status = backupStatus(ctx, prefs)
+        onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
     val create = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         uri ?: return@rememberLauncherForActivityResult
         actions.toast("Creating backup…")
@@ -731,9 +765,13 @@ private fun BackupPage() {
     }
     val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { restoreUri = it }
     val pickFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        val enable = enableAfterPick
+        enableAfterPick = false
         uri ?: return@rememberLauncherForActivityResult
         ctx.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
-        prefs.edit().putString("folder", uri.toString()).apply(); folder = uri.toString()
+        // The failure belonged to the folder used before
+        prefs.edit().putString("folder", uri.toString()).remove("lastError").apply(); folder = uri.toString()
+        if (enable) app.settings.setAutoBackup(true)
     }
     SettingsPageScaffold("Backup & restore", "Save your library to a file, and bring it back any time.") {
         item {
@@ -741,7 +779,7 @@ private fun BackupPage() {
                 Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Outlined.Info, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
                     Spacer(Modifier.width(12.dp))
-                    Text("Audio files aren't backed up, only your library data. Songs stay on your device.", style = RowSummary.copy(fontSize = 14.sp, lineHeight = 17.sp))
+                    Text("Audio files aren't backed up, only your library data. Cover and artist pictures you chose in the app aren't included either.", style = RowSummary.copy(fontSize = 14.sp, lineHeight = 17.sp))
                 }
             }
         }
@@ -751,25 +789,25 @@ private fun BackupPage() {
             ClickRow("Restore from backup", "Merge data from a backup file into the app") { open.launch(arrayOf("application/json", "application/zip", "*/*")) }
         }
         group("Automatic") {
-            SwitchRow("Automatic backups", "Periodically save a backup to a folder", s.autoBackup) {
-                if (it && folder == null) pickFolder.launch(null)
-                app.settings.setAutoBackup(it)
+            SwitchRow("Automatic backups", "Periodically save a backup to a folder", s.autoBackup && folder != null) {
+                // Without a folder it stays off until one is picked
+                if (it && folder == null) { enableAfterPick = true; pickFolder.launch(null) } else app.settings.setAutoBackup(it)
             }
             Divider()
             ChoiceRow("Backup frequency", null, listOf(0 to "Daily", 1 to "Weekly", 2 to "Monthly"), s.backupFrequency, onSelect = app.settings::setBackupFrequency)
             Divider()
-            ClickRow("Backup folder", folder?.let { Uri.decode(it).substringAfterLast(':') } ?: "Not set") { pickFolder.launch(null) }
+            ClickRow("Backup folder", status.takeIf { folder != null }, folder?.let { Uri.decode(it).substringAfterLast(':').ifEmpty { "/" } } ?: "Not set") { pickFolder.launch(null) }
         }
     }
     restoreUri?.let { uri ->
-        var parts by remember { mutableStateOf(BackupManager.Part.entries.toSet()) }
+        var parts by rememberSaveable { mutableStateOf(BackupManager.Part.entries.toSet()) }
         AlertDialog(
             onDismissRequest = { restoreUri = null },
             title = { Text("Restore from backup") },
             text = {
                 Column {
                     BackupManager.Part.entries.forEach { p ->
-                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().clickable { parts = if (p in parts) parts - p else parts + p }) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().toggleable(value = p in parts, role = Role.Checkbox) { parts = if (it) parts + p else parts - p }) {
                             Checkbox(p in parts, null); Text(p.label)
                         }
                     }
@@ -780,13 +818,33 @@ private fun BackupPage() {
                     restoreUri = null
                     app.scope.launch {
                         val r = BackupManager.restore(ctx, uri, parts)
-                        actions.toast(r.fold({ "Backup restored" }, { it.message ?: "Couldn't restore backup" }))
+                        r.fold({ restoreMessage = it.message }, { actions.toast(it.message ?: "Couldn't restore backup") })
                     }
                 }) { Text("Restore") }
             },
             dismissButton = { TextButton(onClick = { restoreUri = null }) { Text("Cancel") } },
         )
     }
+    // A dialog, not a snackbar: it can be a few sentences about what was left out
+    restoreMessage?.let { message ->
+        AlertDialog(
+            onDismissRequest = { restoreMessage = null },
+            title = { Text("Restore from backup") },
+            text = { Text(message) },
+            confirmButton = { TextButton(onClick = { restoreMessage = null }) { Text("OK") } },
+        )
+    }
+}
+
+/** Outlives the screen, so the outcome is still shown after a rotation. */
+private var restoreMessage by mutableStateOf<String?>(null)
+
+/** How the last automatic backup went, from what [BackupManager] records. */
+private fun backupStatus(ctx: android.content.Context, prefs: SharedPreferences): String {
+    prefs.getString("lastError", null)?.let { return "Last automatic backup failed: $it" }
+    val last = prefs.getLong("last", 0)
+    if (last == 0L) return "No automatic backup yet"
+    return "Last automatic backup: " + DateUtils.formatDateTime(ctx, last, DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_TIME or DateUtils.FORMAT_ABBREV_MONTH)
 }
 
 @Composable
@@ -796,13 +854,14 @@ fun AboutScreen() {
     val update by Updater.state.collectAsState()
     var autoCheck by remember { mutableStateOf(Updater.autoCheck(ctx)) }
     var prerelease by remember { mutableStateOf(Updater.includePrereleases(ctx)) }
-    var showUpdate by remember { mutableStateOf(false) }
-    var licenses by remember { mutableStateOf(false) }
+    var showUpdate by rememberSaveable { mutableStateOf(false) }
+    var licenses by rememberSaveable { mutableStateOf(false) }
     if (showUpdate) UpdateDialog(update) { Updater.dismiss(); showUpdate = false }
     if (licenses) LicensesDialog { licenses = false }
-    var changelog by remember { mutableStateOf(false) }
+    var changelog by rememberSaveable { mutableStateOf(false) }
     if (changelog) ChangelogSheet(onOpen = actions::navigate) { changelog = false }
-    fun open(url: String) = runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+    fun start(intent: Intent, failure: String) { runCatching { ctx.startActivity(intent) }.onFailure { actions.toast(failure) } }
+    fun open(url: String) = start(Intent(Intent.ACTION_VIEW, Uri.parse(url)), "No app can open this link")
     val repo = PROJECT_URL
     val outline = MaterialTheme.colorScheme.outlineVariant
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 27.dp)) {
@@ -855,7 +914,7 @@ fun AboutScreen() {
                 AboutRow(Icons.Outlined.Info, "Provide feedback") { open("$repo/issues") }
                 AboutRow(Icons.Outlined.Assignment, "Open source licences") { licenses = true }
                 AboutRow(Icons.Outlined.Settings, "App info") {
-                    ctx.startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + ctx.packageName)))
+                    start(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + ctx.packageName)), "Couldn't open app info")
                 }
             }
         }
@@ -892,13 +951,13 @@ private fun AboutRow(icon: androidx.compose.ui.graphics.vector.ImageVector, titl
 
 @Composable
 private fun AboutSwitch(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, summary: String, checked: Boolean, onChange: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth().clickable { onChange(!checked) }.padding(horizontal = 24.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().toggleable(value = checked, role = Role.Switch, onValueChange = onChange).padding(horizontal = 24.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
         Icon(icon, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
         Column(Modifier.weight(1f).padding(start = 20.dp, end = 12.dp)) {
             Text(title, style = MaterialTheme.typography.titleMedium)
             Text(summary, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        Switch(checked, onChange)
+        Switch(checked, null)
     }
 }
 
@@ -962,7 +1021,11 @@ private fun ExtraFoldersDialog(onClose: () -> Unit) {
                         Text(ExtraFormats.pathFor(label).removePrefix("/storage/emulated/0/").ifEmpty { "Internal storage" },
                             modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
                         TextButton(onClick = {
-                            runCatching { ctx.contentResolver.releasePersistableUriPermission(android.net.Uri.parse(f), android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+                            // The same folder may also be where exports or backups go; their access stays
+                            val stillUsed = listOf(ctx.getSharedPreferences("playlists", 0).getString("export", null), ctx.getSharedPreferences("backup", 0).getString("folder", null))
+                            if (f !in stillUsed) listOf(Intent.FLAG_GRANT_READ_URI_PERMISSION, Intent.FLAG_GRANT_WRITE_URI_PERMISSION).forEach { flag ->
+                                runCatching { ctx.contentResolver.releasePersistableUriPermission(Uri.parse(f), flag) }
+                            }
                             app.settings.setExtraFolders(s.extraFolders - f)
                         }) { Text("Remove") }
                     }

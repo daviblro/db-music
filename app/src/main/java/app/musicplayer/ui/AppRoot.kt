@@ -5,8 +5,10 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.BackHandler
-import app.musicplayer.ui.screens.shareSongs
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material.icons.filled.MoreVert
@@ -27,10 +29,16 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -80,12 +88,17 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -106,6 +119,10 @@ import app.musicplayer.data.Insights
 import app.musicplayer.App
 import app.musicplayer.data.BottomTab
 import app.musicplayer.ui.components.Artwork
+import app.musicplayer.ui.components.rememberArt
+import app.musicplayer.ui.components.shareSongs
+import app.musicplayer.ui.theme.darkBehindSystemBars
+import app.musicplayer.ui.theme.darkStyle
 import app.musicplayer.ui.player.NowPlayingScreen
 import app.musicplayer.ui.player.PlayerSheets
 import app.musicplayer.ui.screens.AlbumDetailScreen
@@ -133,6 +150,7 @@ import app.musicplayer.ui.settings.SettingsPage
 import app.musicplayer.ui.settings.SettingsScreen
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 data class TabSpec(val tab: BottomTab, val route: String, val icon: ImageVector, val selectedIcon: ImageVector)
 
@@ -147,13 +165,28 @@ val TAB_SPECS = listOf(
     TabSpec(BottomTab.QUEUE, "queue_tab", Icons.AutoMirrored.Filled.PlaylistPlay, Icons.AutoMirrored.Filled.PlaylistPlay),
 )
 
+/** The route of the first tab in [tabs]. */
+fun firstRoute(tabs: List<BottomTab>): String = TAB_SPECS.firstOrNull { it.tab == tabs.firstOrNull() }?.route ?: Routes.HOME
+
 @Composable
 fun AppRoot(openPlayerRequest: Int, externalUri: Uri?, shortcut: Pair<String, Long>? = null) {
     val app = App.instance
+    // The page the app opens on. Kept once chosen: a new start destination empties the back stack.
+    var start by rememberSaveable { mutableStateOf<String?>(null) }
+    LaunchedEffect(Unit) {
+        if (start != null) return@LaunchedEffect
+        withTimeoutOrNull(2000) { app.settings.awaitLoaded() }
+        start = firstRoute(app.settings.state.value.tabs)
+    }
+    val startRoute = start ?: return // the stored tabs aren't read yet
     val nav = rememberNavController()
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
-    val actions = remember { UiActions(nav, snackbar, scope) }
+    // Now playing and the queue stay open across a rotation
+    val actions = rememberSaveable(saver = listSaver<UiActions, Boolean>(
+        save = { listOf(it.playerExpanded, it.queueOpen) },
+        restore = { saved -> UiActions(nav, snackbar, scope).apply { playerExpanded = saved[0]; queueOpen = saved[1] } },
+    )) { UiActions(nav, snackbar, scope) }
     val settings by app.settings.state.collectAsState()
     val ps by app.player.state.collectAsState()
     val drawer = rememberDrawerState(DrawerValue.Closed)
@@ -164,12 +197,30 @@ fun AppRoot(openPlayerRequest: Int, externalUri: Uri?, shortcut: Pair<String, Lo
     // The lyrics editor has its own player controls and handles the bottom insets itself
     val ownBottomBar = route == "lyrics/{id}"
 
-    LaunchedEffect(openPlayerRequest) { if (openPlayerRequest > 0 && ps.current != null) actions.playerExpanded = true }
+    // Move the start page only once it is no longer a tab, and not while a page is open above the tabs
+    LaunchedEffect(route, settings.tabs) {
+        val now = app.settings.awaitLoaded().tabs
+        val shown = TAB_SPECS.filter { it.tab in now }.map { it.route }
+        if (startRoute !in shown && (route == startRoute || route in shown)) start = firstRoute(now)
+    }
+
+    val playerDark = actions.playerExpanded && !actions.queueOpen && settings.nowPlayingTheme.darkStyle
+    SideEffect { darkBehindSystemBars = playerDark }
+
+    // From a widget or the notification; on a cold start the song isn't loaded yet
+    LaunchedEffect(openPlayerRequest) {
+        if (openPlayerRequest <= 0) return@LaunchedEffect
+        if (withTimeoutOrNull(10_000) { app.player.state.first { it.current != null || it.externalItem != null } } != null) actions.playerExpanded = true
+    }
     LaunchedEffect(externalUri) { externalUri?.let { app.player.playUri(it); actions.playerExpanded = true } }
     // launcher shortcuts: Shuffle / Most played / Favorites / Search
     LaunchedEffect(shortcut) {
         val kind = shortcut?.first ?: return@LaunchedEffect
-        if (kind == "SEARCH") { actions.navigate(Routes.SEARCH); return@LaunchedEffect }
+        if (kind == "SEARCH") {
+            nav.currentBackStackEntryFlow.first() // the NavHost may not have its pages yet
+            actions.navigate(Routes.SEARCH)
+            return@LaunchedEffect
+        }
         val lib = app.repository.library.first { it.loaded }
         // Voice search ("play … on <app>"): matching songs, or everything shuffled for an empty query
         if (kind.startsWith("PLAY_SEARCH:")) {
@@ -182,7 +233,7 @@ fun AppRoot(openPlayerRequest: Int, externalUri: Uri?, shortcut: Pair<String, Lo
         }
         val songs: List<Song> = when (kind) {
             "SHUFFLE" -> lib.songs.shuffled()
-            "MOST_PLAYED" -> Insights.mostPlayed(app.events.value, lib, 100).ifEmpty { lib.songs }
+            "MOST_PLAYED" -> Insights.mostPlayed(app.db.dao().eventsSince(0).first(), lib, 100)
             "FAVORITES" -> app.db.dao().favoriteIds().first().mapNotNull { lib.byId[it] }
             else -> emptyList()
         }
@@ -192,8 +243,8 @@ fun AppRoot(openPlayerRequest: Int, externalUri: Uri?, shortcut: Pair<String, Lo
 
     // Updates: the changelog once after an update, then the automatic check
     val ctx0 = androidx.compose.ui.platform.LocalContext.current
-    var whatsNew by remember { mutableStateOf(Updater.takeWhatsNew(ctx0)) }
-    var offerUpdate by remember { mutableStateOf(false) }
+    var whatsNew by rememberSaveable { mutableStateOf(Updater.takeWhatsNew(ctx0)) }
+    var offerUpdate by rememberSaveable { mutableStateOf(false) }
     val updateState by Updater.state.collectAsState()
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
     DisposableEffect(lifecycle) {
@@ -213,10 +264,13 @@ fun AppRoot(openPlayerRequest: Int, externalUri: Uri?, shortcut: Pair<String, Lo
             drawerContent = { AppDrawer(onClose = { scope.launch { drawer.close() } }) },
         ) {
             Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+                // Over Now playing and the queue the snackbar is drawn after them, not by the Scaffold
+                val covered = actions.playerExpanded || actions.queueOpen
                 Scaffold(
+                    modifier = Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
                     containerColor = MaterialTheme.colorScheme.background,
                     contentWindowInsets = WindowInsets(0),
-                    snackbarHost = { SnackbarHost(snackbar) },
+                    snackbarHost = { if (!covered) SnackbarHost(snackbar, if (ownBottomBar) Modifier.navigationBarsPadding().imePadding() else Modifier) },
                     topBar = { if (isTabRoot) SearchPill(onMenu = { actions.openDrawer() }) },
                     bottomBar = {
                         if (!ownBottomBar) Column {
@@ -244,7 +298,7 @@ fun AppRoot(openPlayerRequest: Int, externalUri: Uri?, shortcut: Pair<String, Lo
                         }
                     },
                 ) { pad ->
-                    NavHost(nav, startDestination = tabs.firstOrNull()?.route ?: Routes.HOME, modifier = Modifier.padding(pad),
+                    NavHost(nav, startDestination = startRoute, modifier = Modifier.padding(pad).consumeWindowInsets(pad),
                         // Fade through: the old page fades out quickly, then the new one fades in while growing slightly
                         enterTransition = { androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(210, delayMillis = 90)) + androidx.compose.animation.scaleIn(androidx.compose.animation.core.tween(210, delayMillis = 90), initialScale = 0.92f) },
                         exitTransition = { androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(90)) },
@@ -272,13 +326,13 @@ fun AppRoot(openPlayerRequest: Int, externalUri: Uri?, shortcut: Pair<String, Lo
                             AlbumDetailScreen(it.arguments?.getLong("id") ?: 0)
                         }
                         composable("artist/{name}?aa={aa}", listOf(navArgument("aa") { type = NavType.BoolType; defaultValue = false })) {
-                            ArtistDetailScreen(Uri.decode(it.arguments?.getString("name").orEmpty()), it.arguments?.getBoolean("aa") == true)
+                            ArtistDetailScreen(it.arguments?.getString("name").orEmpty(), it.arguments?.getBoolean("aa") == true)
                         }
                         composable("playlist/{id}", listOf(navArgument("id") { type = NavType.LongType })) {
                             PlaylistDetailScreen(it.arguments?.getLong("id") ?: 0)
                         }
-                        composable("genre/{name}") { GenreDetailScreen(Uri.decode(it.arguments?.getString("name").orEmpty())) }
-                        composable("folder/{path}") { FolderScreen(Uri.decode(it.arguments?.getString("path").orEmpty())) }
+                        composable("genre/{name}") { GenreDetailScreen(it.arguments?.getString("name").orEmpty()) }
+                        composable("folder/{path}") { FolderScreen(it.arguments?.getString("path").orEmpty()) }
                         composable("list/{kind}") { SongListScreen(it.arguments?.getString("kind").orEmpty()) }
                         composable("tags/{id}", listOf(navArgument("id") { type = NavType.LongType })) { TagEditorScreen(it.arguments?.getLong("id") ?: 0) }
                         composable("albumtags/{id}", listOf(navArgument("id") { type = NavType.LongType })) { AlbumTagEditorScreen(it.arguments?.getLong("id") ?: 0) }
@@ -291,13 +345,16 @@ fun AppRoot(openPlayerRequest: Int, externalUri: Uri?, shortcut: Pair<String, Lo
                     enter = slideInVertically(tween(280)) { it } + fadeIn(),
                     exit = slideOutVertically(tween(240)) { it } + fadeOut(),
                 ) {
-                    BackHandler { actions.playerExpanded = false }
+                    // Again once the pages are there: open from the start (after a rotation), it would come after theirs
+                    key(backStack != null) { BackHandler { actions.playerExpanded = false } }
                     NowPlayingScreen(onCollapse = { actions.playerExpanded = false })
                 }
 
                 if (actions.selection.isNotEmpty() && !actions.playerExpanded) SelectionBar()
 
-                PlayerSheets()
+                PlayerSheets(pagesReady = backStack != null)
+
+                if (covered) SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).navigationBarsPadding())
 
                 // Added only while the drawer is open (or opening), so it comes before every other back handler
                 if (drawer.targetValue == androidx.compose.material3.DrawerValue.Open) BackHandler { scope.launch { drawer.close() } }
@@ -344,7 +401,7 @@ fun MiniPlayer() {
     val app = App.instance
     val actions = LocalActions.current
     val ps by app.player.state.collectAsState()
-    val pos by app.player.position.collectAsState()
+    val position = app.player.position.collectAsState()
     val settings by app.settings.state.collectAsState()
     val song = ps.current
     val scope = rememberCoroutineScope()
@@ -377,11 +434,11 @@ fun MiniPlayer() {
                     scope.launch { dragY.snapTo((dragY.value + dy).coerceAtLeast(0f)) }
                 }
             }
-            .clickable { actions.playerExpanded = true },
+            .clickable(onClickLabel = "Open Now playing") { actions.playerExpanded = true },
     ) {
         Column {
             Row(Modifier.padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Artwork(song?.artUri ?: ps.externalItem?.artworkUri, Modifier.size(43.dp), RoundedCornerShape(8.dp))
+                Artwork(song?.let { rememberArt(it) { it.artUri } } ?: ps.externalItem?.artworkUri, Modifier.size(43.dp), RoundedCornerShape(8.dp))
                 Spacer(Modifier.width(13.dp))
                 Column(Modifier.weight(1f)) {
                     Text(song?.title ?: ps.externalItem?.title?.toString() ?: "", style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -389,14 +446,17 @@ fun MiniPlayer() {
                 }
                 if (settings.extraControls) IconButton(onClick = { app.player.previous() }) { Icon(Icons.Default.SkipPrevious, "Previous") }
                 IconButton(onClick = { app.player.togglePlay() }) {
-                    Icon(if (ps.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow, "Play/Pause", Modifier.size(27.dp))
+                    Icon(if (ps.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow, if (ps.isPlaying) "Pause" else "Play", Modifier.size(27.dp))
                 }
                 if (settings.extraControls) IconButton(onClick = { app.player.next() }) { Icon(Icons.Default.SkipNext, "Next") }
             }
-            val frac = if (ps.duration > 0) (pos.toFloat() / ps.duration).coerceIn(0f, 1f) else 0f
-            Box(Modifier.fillMaxWidth().height(2.dp)) {
-                Box(Modifier.fillMaxWidth(frac).height(2.dp).background(MaterialTheme.colorScheme.primary))
-            }
+            // The position is read while drawing: it changes four times a second
+            val color = MaterialTheme.colorScheme.primary
+            val duration = ps.duration
+            Box(Modifier.fillMaxWidth().height(2.dp).drawBehind {
+                val width = if (duration > 0) size.width * (position.value.toFloat() / duration).coerceIn(0f, 1f) else 0f
+                drawRect(color, Offset(if (layoutDirection == LayoutDirection.Rtl) size.width - width else 0f, 0f), Size(width, size.height))
+            })
         }
     }
 }
@@ -414,7 +474,7 @@ private fun SelectionBar() {
     var menu by remember { mutableStateOf(false) }
     fun done(msg: String? = null) { msg?.let { actions.toast(it) }; actions.selection.clear() }
     Surface(color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
-        Row(Modifier.statusBarsPadding().height(64.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.statusBarsPadding().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)).height(64.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = { actions.selection.clear() }) { Icon(Icons.Default.Close, "Clear selection", tint = MaterialTheme.colorScheme.primary) }
             Text("${actions.selection.size} selected", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary, modifier = Modifier.weight(1f).padding(start = 8.dp))
             IconButton(onClick = { app.player.playNext(actions.selection.toList()); done("Playing next") }) { Icon(Icons.AutoMirrored.Filled.Redo, "Play next", tint = MaterialTheme.colorScheme.primary) }

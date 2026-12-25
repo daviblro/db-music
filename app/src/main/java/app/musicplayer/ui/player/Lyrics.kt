@@ -3,6 +3,20 @@ package app.musicplayer.ui.player
 import app.musicplayer.data.Song
 import app.musicplayer.data.db.LyricsEntity
 import java.io.File
+import java.nio.ByteBuffer
+import java.nio.charset.CharacterCodingException
+import java.nio.charset.Charset
+
+/** The text of a lyrics file: mostly UTF-8, older ones UTF-16 with a byte order mark or Windows-1252. */
+fun decodeLyrics(bytes: ByteArray, length: Int = bytes.size): String {
+    val mark = if (length < 2) 0 else (bytes[0].toInt() and 0xFF shl 8) or (bytes[1].toInt() and 0xFF)
+    if (mark == 0xFEFF || mark == 0xFFFE) return String(bytes, 0, length, Charsets.UTF_16)
+    return try {
+        Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes, 0, length)).toString().removePrefix("\uFEFF")
+    } catch (e: CharacterCodingException) {
+        String(bytes, 0, length, Charset.forName("windows-1252"))
+    }
+}
 
 /** How good lyrics are, worst first: a time per line beats plain text, and a time per word beats that. */
 enum class LyricsKind {
@@ -58,7 +72,7 @@ data class Lyrics(val lines: List<LyricLine>, val synced: Boolean) {
         /** Looks for a sidecar .lrc / .txt next to the audio file. */
         fun sidecar(song: Song): String? {
             val base = song.path.substringBeforeLast('.')
-            return listOf("$base.lrc", "$base.LRC", "$base.txt").map(::File).firstOrNull { it.canRead() }?.let { runCatching { it.readText() }.getOrNull() }
+            return listOf("$base.lrc", "$base.LRC", "$base.txt").map(::File).firstOrNull { it.canRead() }?.let { runCatching { decodeLyrics(it.readBytes()) }.getOrNull() }
         }
     }
 }

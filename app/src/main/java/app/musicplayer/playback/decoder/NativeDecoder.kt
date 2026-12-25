@@ -29,7 +29,7 @@ class NativeDecoder private constructor(private var handle: Long) : Closeable {
 
     fun seek(frame: Long): Boolean = nativeSeek(handle, frame.coerceIn(0, totalFrames))
 
-    /** Title, artist, album, album artist, genre, year, track from APEv2 tags ("" when missing). */
+    /** Title, artist, album, album artist, genre, year, track, disc from APEv2 tags ("" when missing). */
     fun tags(): List<String> = nativeTags(handle).map { String(it, Charsets.UTF_8).trim() }
 
     override fun close() {

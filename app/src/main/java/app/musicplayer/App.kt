@@ -37,13 +37,12 @@ class App : Application(), SingletonImageLoader.Factory {
         instance = this
         app.musicplayer.data.CoverStore.init(this)
         app.musicplayer.data.SongArt.init(packageName)
+        // The library follows the setting by itself; this is what builds the artwork addresses
         scope.launch {
-            settings.state.map { it.mediaStoreArt }.distinctUntilChanged().collect { v ->
-                val changed = app.musicplayer.data.SongArt.useMediaStore != v
-                app.musicplayer.data.SongArt.useMediaStore = v
-                if (changed) repository.refresh()
-            }
+            settings.state.map { it.mediaStoreArt }.distinctUntilChanged().collect { app.musicplayer.data.SongArt.useMediaStore = it }
         }
+        // Tag saves that were cut short
+        scope.launch { app.musicplayer.data.TagWriter.recover(this@App) }
     }
 
     override fun newImageLoader(context: PlatformContext): ImageLoader =

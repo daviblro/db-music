@@ -142,15 +142,34 @@ Measurements were taken from UI-automator dumps of both apps on the same emulato
   **System** engine: the same EQ, bass, surround and loudness settings applied through the
   platform `android.media.audiofx` effects on the player's audio session.
 * Crossfade runs two decoders: a second ExoPlayer keeps playing the outgoing track and fades
-  out while the main player has moved to the next track and fades in.
+  out while the main player has moved to the next track and fades in. The second one is prepared
+  up to 2 s ahead and the main player only moves on once it is playing; when it isn't ready in time the track plays to
+  its end. How late it starts is measured and remembered. Other track changes don't fade.
+* Gapless: ExoPlayer joins queued tracks without a gap by itself. The setting also trims silence
+  below -60 dB, only in the last 10 s and the first 3 s of a track, never inside it.
 * Cast uses Media3 `CastPlayer` with the default receiver. A small HTTP server on the phone
   (`LocalMediaServer`, random per-session token, Range support) serves the songs and artwork to
   the Cast device. Queue, position and play state move both ways; "Continue on this phone when
   casting ends" controls whether playback resumes locally.
 * Widgets have a favourite button that toggles the current song.
+* A track that can't be played is skipped with a message, up to a few in a row. *Auto play* reacts to wired, USB and
+  Bluetooth outputs being connected.
+
+### Library data
+
+* Songs are known by their MediaStore id (extra formats: a negative hash of the document id). Every scan stores each
+  song's path, size and length (`SongRefEntity`); when a song turns up under another id, `SongRelink` moves its
+  playlist places, favorite, history, lyrics and pin, and the queue follows. An id that now belongs to a different file
+  has its data set aside until the song is back.
+* Backups hold settings, playlists (with followed folders), favorites, history, lyrics, pins and the blacklist, with
+  songs by path so they fit another phone; a song that can't be found right now goes in under its last known path. Restoring merges, and lists what wasn't found.
+* Tags are written to a copy first; a write that was cut short is finished or undone at the next start.
 
 ### Known differences
 
+* No lock-screen art, blur or image-cache switches: Android draws the media controls and the cover cache is always on.
+* Sharing is limited to 500 songs at a time (the system's limit for one intent).
+* Now playing has its own landscape layout (artwork or lyrics left, controls right).
 * No Play Billing: every paid feature is unlocked and the drawer's purchase card is omitted. The Music+ features
   (32-band EQ, AutoEq, custom decoder, tags and covers download) are all included.
 * Oto's decoder also covers Opus and FLAC; here those use Android's own decoders. DSD is converted to PCM (no DoP).

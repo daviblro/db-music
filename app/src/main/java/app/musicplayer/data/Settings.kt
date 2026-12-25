@@ -96,12 +96,9 @@ data class AppSettings(
     val maxDurationSec: Int = 0,
     val lastAddedIntervalDays: Int = 90,
     val recentlyPlayedIntervalDays: Int = 90,
-    val cacheImages: Boolean = true,
     /** Album art from MediaStore (one picture per album) instead of each song's own embedded picture. */
     val mediaStoreArt: Boolean = false,
     val autoDownloadMeta: Int = 0,
-    val lockscreenArt: Boolean = true,
-    val blurLockscreen: Boolean = false,
     val fadeMs: Int = 0,
     val crossfadeSec: Int = 0,
     val gapless: Boolean = false,
@@ -177,11 +174,8 @@ class SettingsStore(private val context: Context, scope: CoroutineScope) {
         val maxDur = intPreferencesKey("max_duration")
         val lastAdded = intPreferencesKey("last_added_days")
         val recentPlayed = intPreferencesKey("recent_played_days")
-        val cache = booleanPreferencesKey("cache_images")
         val msArt = booleanPreferencesKey("mediastore_art")
         val autoMeta = intPreferencesKey("auto_meta")
-        val lockArt = booleanPreferencesKey("lock_art")
-        val blurLock = booleanPreferencesKey("blur_lock")
         val fade = intPreferencesKey("fade_ms")
         val crossfade = intPreferencesKey("crossfade")
         val gapless = booleanPreferencesKey("gapless")
@@ -265,11 +259,8 @@ class SettingsStore(private val context: Context, scope: CoroutineScope) {
             maxDurationSec = p[K.maxDur] ?: d.maxDurationSec,
             lastAddedIntervalDays = p[K.lastAdded] ?: d.lastAddedIntervalDays,
             recentlyPlayedIntervalDays = p[K.recentPlayed] ?: d.recentlyPlayedIntervalDays,
-            cacheImages = p[K.cache] ?: d.cacheImages,
             mediaStoreArt = p[K.msArt] ?: d.mediaStoreArt,
             autoDownloadMeta = p[K.autoMeta] ?: d.autoDownloadMeta,
-            lockscreenArt = p[K.lockArt] ?: d.lockscreenArt,
-            blurLockscreen = p[K.blurLock] ?: d.blurLockscreen,
             fadeMs = p[K.fade] ?: d.fadeMs,
             crossfadeSec = p[K.crossfade] ?: d.crossfadeSec,
             gapless = p[K.gapless] ?: d.gapless,
@@ -344,11 +335,8 @@ class SettingsStore(private val context: Context, scope: CoroutineScope) {
     fun setDurationRange(min: Int, max: Int) = ioScope.launch { context.dataStore.edit { it[K.minDur] = min; it[K.maxDur] = max } }
     fun setLastAddedInterval(v: Int) = set(K.lastAdded, v)
     fun setRecentlyPlayedInterval(v: Int) = set(K.recentPlayed, v)
-    fun setCacheImages(v: Boolean) = set(K.cache, v)
     fun setMediaStoreArt(v: Boolean) = set(K.msArt, v)
     fun setAutoDownloadMeta(v: Int) = set(K.autoMeta, v)
-    fun setLockscreenArt(v: Boolean) = set(K.lockArt, v)
-    fun setBlurLockscreen(v: Boolean) = set(K.blurLock, v)
     fun setFade(v: Int) = set(K.fade, v)
     fun setCrossfade(v: Int) = set(K.crossfade, v)
     fun setGapless(v: Boolean) = set(K.gapless, v)

@@ -87,7 +87,8 @@ class NativeAudioExtractor(private val context: Context, private val uri: Uri) :
     override fun read(input: ExtractorInput, seekPosition: PositionHolder): Int {
         val d = decoder ?: open(input)
         if (pendingSeekUs != C.TIME_UNSET) {
-            val frame = pendingSeekUs * d.sampleRate / 1_000_000L
+            // Rounded up: a chunk stamped even 1 us before the seek time is dropped whole by the player
+            val frame = (pendingSeekUs * d.sampleRate + 999_999) / 1_000_000L
             d.seek(frame)
             framesOut = frame
             pendingSeekUs = C.TIME_UNSET

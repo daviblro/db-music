@@ -5,16 +5,21 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import android.os.Bundle
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import app.musicplayer.ui.player.EditLine
 import app.musicplayer.ui.player.Lyrics
 import app.musicplayer.ui.player.LyricsDoc
 import app.musicplayer.ui.player.LyricsKind
 
-/** What is being edited in **Edit lyrics**. [raw] and [doc] are two views of the same lyrics and always change together. */
-class LyricsEditorState : ViewModel() {
+/**
+ * What is being edited in **Edit lyrics**. [raw] and [doc] are two views of the same lyrics and always change together.
+ * Unsaved changes are kept in [handle], so that they survive Android closing the app in the background.
+ */
+class LyricsEditorState(handle: SavedStateHandle) : ViewModel() {
     private class Step(val text: String, val doc: LyricsDoc)
 
     var loaded by mutableStateOf(false)
@@ -41,6 +46,10 @@ class LyricsEditorState : ViewModel() {
     val fileKind: LyricsKind get() = LyricsKind.of(Lyrics.best(embedded, sidecar))
     /** Where playback starts when the edited song isn't the one loaded in the player. */
     var idlePosition by mutableLongStateOf(0L)
+    /** Writing into the audio file is under way. */
+    var saving by mutableStateOf(false)
+    /** Whether the save under way should close the editor when done. */
+    var leaveAfterSave = false
 
     private var saved by mutableStateOf("")
     private var undoSteps by mutableStateOf(listOf<Step>())
@@ -156,5 +165,26 @@ class LyricsEditorState : ViewModel() {
         type(TextFieldValue(new, TextRange(((at - tags.length).coerceAtLeast(start) + tag.length).coerceAtMost(new.length))))
     }
 
-    companion object { const val MAX_OFFSET = 30_000L }
+    // After the properties: restoring writes to them
+    init {
+        handle.get<Bundle>(DRAFT)?.let { b ->
+            val t = b.getString("text") ?: return@let
+            doc = LyricsDoc.parse(t); raw = TextFieldValue(t)
+            saved = b.getString("saved").orEmpty(); rawMode = b.getBoolean("rawMode"); loaded = true
+        }
+        handle.setSavedStateProvider(DRAFT) {
+            Bundle().apply {
+                // The state Android keeps for an app has a small size limit, and going over it crashes
+                if (loaded && dirty && text.length + saved.length <= MAX_DRAFT) {
+                    putString("text", text); putString("saved", saved); putBoolean("rawMode", rawMode)
+                }
+            }
+        }
+    }
+
+    companion object {
+        const val MAX_OFFSET = 30_000L
+        private const val DRAFT = "draft"
+        private const val MAX_DRAFT = 100_000
+    }
 }

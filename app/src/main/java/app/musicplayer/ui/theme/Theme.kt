@@ -1,8 +1,10 @@
 package app.musicplayer.ui.theme
 
+import android.app.Activity
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.ColorScheme
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
@@ -10,9 +12,18 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.text.font.Font
@@ -21,8 +32,11 @@ import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import androidx.core.graphics.ColorUtils
+import androidx.core.view.WindowCompat
 import app.musicplayer.R
+import app.musicplayer.App
 import app.musicplayer.data.AppSettings
+import app.musicplayer.data.NowPlayingTheme
 import app.musicplayer.data.ThemeMode
 
 /** Derives a tone of [seed]'s hue (lightness 0..1, saturation scaled). */
@@ -120,11 +134,50 @@ fun AppTheme(settings: AppSettings, content: @Composable () -> Unit) {
         ThemeMode.LIGHT -> false
         ThemeMode.SYSTEM -> isSystemInDarkTheme()
     }
-    val ctx = LocalContext.current
-    val scheme = when {
-        settings.materialYou && Build.VERSION.SDK_INT >= 31 ->
-            if (dark) dynamicDarkColorScheme(ctx).let { if (settings.amoled) it.amoled() else it } else dynamicLightColorScheme(ctx)
-        else -> seedScheme(settings.palette.seed, dark, settings.amoled)
+    SystemBarIcons(dark)
+    MaterialTheme(colorScheme = rememberScheme(settings, dark), typography = AppTypography, content = content)
+}
+
+/** Set while something dark covers the whole window whatever the theme (Now playing in a [darkStyle]). */
+var darkBehindSystemBars by mutableStateOf(false)
+
+/** Status and navigation bar icons: dark ones on the light theme, light ones on anything dark. */
+@Composable
+private fun SystemBarIcons(darkTheme: Boolean) {
+    val darkIcons = !darkTheme && !darkBehindSystemBars
+    val view = LocalView.current
+    SideEffect {
+        val window = (view.context as? Activity)?.window ?: return@SideEffect
+        WindowCompat.getInsetsController(window, view).apply {
+            isAppearanceLightStatusBars = darkIcons
+            isAppearanceLightNavigationBars = darkIcons
+        }
     }
-    MaterialTheme(colorScheme = scheme, typography = AppTypography, content = content)
+}
+
+/** The Now playing styles that draw a dark background whatever the app's theme. */
+val NowPlayingTheme.darkStyle get() = blurred || this == NowPlayingTheme.GLOW || this == NowPlayingTheme.COLORED
+
+/** [content] in the app's dark colors whatever the theme, for what is drawn on a dark background. */
+@Composable
+fun ForceDark(content: @Composable () -> Unit) {
+    val settings by App.instance.settings.state.collectAsState()
+    val scheme = rememberScheme(settings, dark = true)
+    MaterialTheme(colorScheme = scheme, typography = AppTypography) {
+        CompositionLocalProvider(LocalContentColor provides scheme.onSurface, content = content)
+    }
+}
+
+/** Remembered because ColorScheme has no equals: a new instance recomposes everything that reads the theme. */
+@Composable
+private fun rememberScheme(settings: AppSettings, dark: Boolean): ColorScheme {
+    val ctx = LocalContext.current
+    // Wallpaper colors arrive as a configuration change
+    return remember(ctx, LocalConfiguration.current, dark, settings.materialYou, settings.amoled, settings.palette) {
+        when {
+            settings.materialYou && Build.VERSION.SDK_INT >= 31 ->
+                if (dark) dynamicDarkColorScheme(ctx).let { if (settings.amoled) it.amoled() else it } else dynamicLightColorScheme(ctx)
+            else -> seedScheme(settings.palette.seed, dark, settings.amoled)
+        }
+    }
 }

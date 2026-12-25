@@ -2,7 +2,6 @@ package app.musicplayer.ui.screens
 
 import app.musicplayer.ui.theme.MonoFamily
 import android.app.Activity
-import android.content.Intent
 import android.os.Build
 import android.provider.MediaStore
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -23,6 +22,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -69,11 +69,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.font.FontWeight
@@ -86,8 +88,12 @@ import app.musicplayer.data.db.PinnedEntity
 import app.musicplayer.data.formatDuration
 import app.musicplayer.ui.LocalActions
 import app.musicplayer.ui.Routes
+import app.musicplayer.ui.UiActions
 import app.musicplayer.ui.components.Artwork
+import app.musicplayer.ui.components.shareSongs
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.text.DateFormat
 import java.util.Date
@@ -146,7 +152,7 @@ fun SheetHeader(title: String, subtitle: String, art: Any?, trailing: @Composabl
 
 /** Song menu actions, shared by the song sheet and the now-playing "more" sheet. */
 @Composable
-fun songMenuGroups(song: Song, playlistId: Long? = null, queueIndex: Int? = null, compact: Boolean = false): List<List<MenuItem>> {
+fun songMenuGroups(song: Song, playlistId: Long? = null, queueIndex: Int? = null, compact: Boolean = false, occurrence: Int = 0): List<List<MenuItem>> {
     val app = App.instance
     val actions = LocalActions.current
     val ctx = LocalContext.current
@@ -157,7 +163,7 @@ fun songMenuGroups(song: Song, playlistId: Long? = null, queueIndex: Int? = null
         MenuItem(Icons.Default.PushPin, "Pin to home") { app.scope.launch { app.db.dao().pin(PinnedEntity("song", "${song.id}")) }; actions.toast("Pinned to home") },
     )
     if (compact) first.removeAll { it.label == "Play next" || it.label == "Add to queue" || it.label == "Pin to home" }
-    if (playlistId != null) first += MenuItem(Icons.Default.RemoveCircleOutline, "Remove from playlist") { app.scope.launch { app.playlists.remove(playlistId, song.id) } }
+    if (playlistId != null) first += MenuItem(Icons.Default.RemoveCircleOutline, "Remove from playlist") { app.scope.launch { app.playlists.remove(playlistId, song.id, occurrence) } }
     if (queueIndex != null) first += MenuItem(Icons.Default.RemoveCircleOutline, "Remove") { app.player.removeAt(queueIndex) }
     return listOf(
         first,
@@ -176,10 +182,7 @@ fun songMenuGroups(song: Song, playlistId: Long? = null, queueIndex: Int? = null
                 app.scope.launch { app.db.dao().addBlacklist(BlacklistEntity(song.path)) }
             },
             MenuItem(Icons.Default.Info, "Details") { actions.details = song },
-            MenuItem(Icons.Default.Share, "Share") {
-                val i = Intent(Intent.ACTION_SEND).setType(song.mimeType.ifBlank { "audio/*" }).putExtra(Intent.EXTRA_STREAM, song.uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                ctx.startActivity(Intent.createChooser(i, "Share"))
-            },
+            MenuItem(Icons.Default.Share, "Share") { shareSongs(ctx, listOf(song)) },
             MenuItem(Icons.Default.Delete, "Delete from device") { actions.deleteSongs = listOf(song) },
         ),
     )
@@ -194,7 +197,7 @@ fun LibraryMenus() {
     val favs by app.player.favorites.collectAsState()
 
     actions.songMenu?.let { song ->
-        val groups = songMenuGroups(song, actions.songMenuPlaylistId, actions.songMenuQueueIndex)
+        val groups = songMenuGroups(song, actions.songMenuPlaylistId, actions.songMenuQueueIndex, occurrence = actions.songMenuOccurrence)
         MenuSheet(
             onDismiss = { actions.songMenu = null },
             header = {
@@ -283,7 +286,18 @@ fun LibraryMenus() {
     actions.details?.let { song -> DetailsDialog(song) { actions.details = null } }
 
     val deleteLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { r ->
-        if (r.resultCode == Activity.RESULT_OK) { app.repository.refresh(); actions.toast("Deleted") }
+        val songs = pendingDelete
+        pendingDelete = emptyList()
+        if (r.resultCode == Activity.RESULT_OK) {
+            // Empty when the app was restarted under the system dialog: the library rescan shows what went
+            if (songs.isEmpty()) { app.repository.refresh(); actions.toast("Deleted") } else deleteFiles(songs, approved = true, actions)
+        }
+    }
+    // Android 9 and 10 need the storage permission before MediaStore songs can be deleted
+    val storageAccess = rememberWriteAccess(onDenied = { actions.toast(deleteMessage(0, pendingDelete.size)); pendingDelete = emptyList() }) {
+        val songs = pendingDelete
+        pendingDelete = emptyList()
+        deleteFiles(songs, approved = false, actions)
     }
     val ctx = LocalContext.current
     actions.deleteSongs?.let { songs ->
@@ -294,18 +308,19 @@ fun LibraryMenus() {
                 title = { Text(if (songs.size == 1) "Delete song" else "Delete ${songs.size} songs") },
                 text = { Text("Are you sure you want to delete...\n" + songs.take(5).joinToString("\n") { it.title }) },
                 confirmButton = {
-                    TextButton(onClick = {
-                        songs.forEach { s -> runCatching { android.provider.DocumentsContract.deleteDocument(ctx.contentResolver, s.uri) } }
-                        app.repository.refresh(); actions.deleteSongs = null; actions.toast("Deleted")
-                    }) { Text("Delete") }
+                    TextButton(onClick = { actions.deleteSongs = null; deleteFiles(songs, approved = false, actions) }) { Text("Delete") }
                 },
                 dismissButton = { TextButton(onClick = { actions.deleteSongs = null }) { Text("Cancel") } },
             )
         } else if (Build.VERSION.SDK_INT >= 30) {
             androidx.compose.runtime.LaunchedEffect(songs) {
                 actions.deleteSongs = null
-                val req = MediaStore.createDeleteRequest(ctx.contentResolver, songs.filterNot { it.isDocument }.map { it.uri })
-                deleteLauncher.launch(IntentSenderRequest.Builder(req.intentSender).build())
+                runCatching {
+                    // The dialog only covers MediaStore songs; folder documents go once it is approved
+                    val req = MediaStore.createDeleteRequest(ctx.contentResolver, songs.filterNot { it.isDocument }.map { it.uri })
+                    pendingDelete = songs
+                    deleteLauncher.launch(IntentSenderRequest.Builder(req.intentSender).build())
+                }.onFailure { pendingDelete = emptyList(); actions.toast(deleteMessage(0, songs.size)) }
             }
         } else {
             AlertDialog(
@@ -313,16 +328,47 @@ fun LibraryMenus() {
                 title = { Text(if (songs.size == 1) "Delete songs" else "Delete ${songs.size} songs") },
                 text = { Text("Are you sure you want to delete...\n" + songs.take(5).joinToString("\n") { it.title }) },
                 confirmButton = {
-                    TextButton(onClick = {
-                        songs.forEach { s -> runCatching { ctx.contentResolver.delete(s.uri, null, null); File(s.path).delete() } }
-                        app.repository.refresh(); actions.deleteSongs = null
-                    }) { Text("Delete") }
+                    TextButton(onClick = { pendingDelete = songs; actions.deleteSongs = null; storageAccess(songs) }) { Text("Delete") }
                 },
                 dismissButton = { TextButton(onClick = { actions.deleteSongs = null }) { Text("Cancel") } },
             )
         }
     }
 }
+
+/** Songs waiting on a system dialog (delete consent or storage permission); kept here to outlive a recreated activity. */
+private var pendingDelete: List<Song> = emptyList()
+
+/** Deletes [songs] and reports how many went. [approved]: the system dialog already removed the MediaStore ones. */
+private fun deleteFiles(songs: List<Song>, approved: Boolean, actions: UiActions) {
+    val app = App.instance
+    app.scope.launch {
+        val deleted = withContext(Dispatchers.IO) {
+            songs.count { s ->
+                runCatching {
+                    when {
+                        s.isDocument -> android.provider.DocumentsContract.deleteDocument(app.contentResolver, s.uri)
+                        approved -> true
+                        else -> {
+                            val rows = app.contentResolver.delete(s.uri, null, null)
+                            File(s.path).delete() || rows > 0
+                        }
+                    }
+                }.getOrDefault(false)
+            }
+        }
+        app.repository.refresh()
+        actions.toast(deleteMessage(deleted, songs.size))
+    }
+}
+
+internal fun deleteMessage(deleted: Int, total: Int): String = when (deleted) {
+    total -> if (total == 1) "Deleted" else "Deleted $total songs"
+    0 -> if (total == 1) "Couldn't delete the song" else "Couldn't delete $total songs"
+    else -> "Deleted $deleted of $total songs"
+}
+
+internal fun sampleRateLabel(hz: Int): String = if (hz % 1000 == 0) "${hz / 1000} kHz" else "%.1f kHz".format(hz / 1000f)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -331,6 +377,7 @@ private fun AddToPlaylistSheet(songs: List<Song>, onDismiss: () -> Unit) {
     val actions = LocalActions.current
     val playlists by app.playlists.playlists.collectAsState()
     val selected = remember { mutableStateListOf<Long>() }
+    var adding by remember { mutableStateOf(false) }
     var dupes by remember { mutableStateOf<Pair<List<Long>, List<Song>>?>(null) }
     dupes?.let { (ids, d) ->
         AlertDialog(
@@ -340,7 +387,8 @@ private fun AddToPlaylistSheet(songs: List<Song>, onDismiss: () -> Unit) {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
                     Text("The following songs are already in the playlist:")
                     Spacer(Modifier.height(8.dp))
-                    d.forEach { Text("• ${it.title}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    d.take(20).forEach { Text("• ${it.title}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    if (d.size > 20) Text("and ${d.size - 20} more", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             },
             confirmButton = { TextButton(onClick = {
@@ -361,7 +409,7 @@ private fun AddToPlaylistSheet(songs: List<Song>, onDismiss: () -> Unit) {
             Column(Modifier.verticalScroll(rememberScrollState()).weight(1f, fill = false)) {
                 playlists.forEach { pl ->
                     Row(
-                        Modifier.fillMaxWidth().clickable { if (pl.id in selected) selected.remove(pl.id) else selected.add(pl.id) }.padding(horizontal = 17.dp, vertical = 7.dp),
+                        Modifier.fillMaxWidth().toggleable(value = pl.id in selected, role = Role.Checkbox) { if (it) selected.add(pl.id) else selected.remove(pl.id) }.padding(horizontal = 17.dp, vertical = 7.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Artwork(pl.artUri, Modifier.size(40.dp), icon = Icons.AutoMirrored.Filled.QueueMusic)
@@ -370,14 +418,15 @@ private fun AddToPlaylistSheet(songs: List<Song>, onDismiss: () -> Unit) {
                             Text(pl.name, style = MaterialTheme.typography.titleMedium)
                             Text("${pl.songs.size} Songs", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        Checkbox(pl.id in selected, { if (it) selected.add(pl.id) else selected.remove(pl.id) })
+                        Checkbox(pl.id in selected, onCheckedChange = null, modifier = Modifier.padding(12.dp))
                     }
                 }
             }
             if (playlists.isNotEmpty()) Row(Modifier.fillMaxWidth().padding(horizontal = 13.dp)) {
                 Spacer(Modifier.weight(1f))
                 TextButton(onClick = onDismiss) { Text("Cancel") }
-                TextButton(enabled = selected.isNotEmpty(), onClick = {
+                TextButton(enabled = selected.isNotEmpty() && !adding, onClick = {
+                    adding = true
                     val ids = selected.toList()
                     app.scope.launch {
                         val skipped = ids.flatMap { app.playlists.add(it, songs) }.distinctBy { it.id }
@@ -391,7 +440,7 @@ private fun AddToPlaylistSheet(songs: List<Song>, onDismiss: () -> Unit) {
 
 @Composable
 fun NameDialog(title: String, initial: String, confirm: String, onDismiss: () -> Unit, onConfirm: (String) -> Unit) {
-    var text by remember { mutableStateOf(initial) }
+    var text by rememberSaveable(initial) { mutableStateOf(initial) }
     var error by remember { mutableStateOf<String?>(null) }
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -469,7 +518,7 @@ private fun SongDetailsSheet(song: Song, onDismiss: () -> Unit) {
             Row(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 val a = audio
                 InfoTile("Format", format, Modifier.weight(1f), highlight = true)
-                InfoTile("Sample rate", if (a != null && a.sampleRate > 0) "${a.sampleRate / 1000} kHz" else "—", Modifier.weight(1f))
+                InfoTile("Sample rate", if (a != null && a.sampleRate > 0) sampleRateLabel(a.sampleRate) else "—", Modifier.weight(1f))
                 InfoTile("Depth", if (a != null && a.bits > 0) "${a.bits} bit" else "—", Modifier.weight(1f))
                 InfoTile("Channels", when (a?.channels) { null, 0 -> "—"; 1 -> "1 ch\nMono"; 2 -> "2 ch\nStereo"; else -> "${a.channels} ch" }, Modifier.weight(1f))
             }

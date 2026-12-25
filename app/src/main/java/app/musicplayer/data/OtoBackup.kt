@@ -41,10 +41,7 @@ object OtoBackup {
         "pref_show_volume_bar" to ("volume_slider" to "b"),
         "pref_song_info" to ("song_info" to "b"),
         "show_see_all_button" to ("see_all" to "b"),
-        "pref_image_caching" to ("cache_images" to "b"),
         "pref_use_media_store_images" to ("mediastore_art" to "b"),
-        "pref_show_art_on_lockscreen" to ("lock_art" to "b"),
-        "pref_blur_art_on_lockscreen" to ("blur_lock" to "b"),
         "pref_gapless_playback" to ("gapless" to "b"),
         "pref_auto_play" to ("auto_play" to "b"),
         "pref_shuffle_mode" to ("keep_shuffle" to "b"),
@@ -53,15 +50,21 @@ object OtoBackup {
         "pref_song_duration_filter_max" to ("max_duration" to "i"),
     )
 
-    suspend fun restore(ctx: Context, bytes: ByteArray, parts: Set<BackupManager.Part>): Int {
+    /** [missing] collects the paths of songs the backup names that aren't on this device. */
+    suspend fun restore(ctx: Context, bytes: ByteArray, parts: Set<BackupManager.Part>, missing: MutableSet<String>): Int {
         val files = entries(bytes)
         val db = files["database.json"]?.let(::JSONObject) ?: error("That file isn't a valid Oto Music backup")
         val app = App.instance
         val dao = app.db.dao()
-        val songs = app.repository.library.value.songs
+        val songs = app.repository.library.value.all
+        val byId = songs.associateBy { it.id }
         val byPath = songs.associateBy { it.path }
         val byName = songs.groupBy { it.fileName.lowercase() }.filterValues { it.size == 1 }.mapValues { it.value.first() }
-        fun song(path: String?): Song? = path?.let { byPath[it] ?: byName[it.substringAfterLast('/').lowercase()] }
+        fun song(path: String?): Song? = path?.takeIf { it.isNotEmpty() }?.let {
+            val found = byPath[it] ?: byName[it.substringAfterLast('/').lowercase()]
+            if (found == null) missing += it
+            found
+        }
         var count = 0
 
         if (BackupManager.Part.PLAYLISTS in parts) {
@@ -69,16 +72,17 @@ object OtoBackup {
             db.optJSONArray("playlistSongs").forEachObject { o ->
                 songsOf.getOrPut(o.optLong("playlistId")) { mutableListOf() } += o.optInt("position") to o.optString("songPath")
             }
-            val existing = dao.allPlaylists().associateBy { it.name }
+            // Merge into a playlist of the same name, so restoring twice doesn't duplicate it
+            val before = dao.allPlaylists().sortedBy { it.id }.groupBy { it.name }.mapValues { ArrayDeque(it.value) }
+            val favorites = dao.allFavorites().mapTo(HashSet()) { it.songId }
             val idMap = mutableMapOf<Long, Long>()
             db.optJSONArray("playlists").forEachObject { o ->
                 val list = songsOf[o.optLong("id")].orEmpty().sortedBy { it.first }.mapNotNull { song(it.second) }
                 if (o.optBoolean("isFavorite")) {
-                    list.forEach { dao.addFavorite(FavoriteEntity(it.id)); count++ }
+                    list.forEach { if (favorites.add(it.id)) dao.addFavorite(FavoriteEntity(it.id)); count++ }
                 } else {
                     val name = o.optString("name").ifBlank { "Imported playlist" }
-                    // Merge into a playlist of the same name, so restoring twice doesn't duplicate it.
-                    val id = existing[name]?.id?.also { app.playlists.add(it, list) } ?: app.playlists.create(name, list)
+                    val id = before[name]?.removeFirstOrNull()?.id?.also { app.playlists.addMissing(it, list) } ?: app.playlists.create(name, list)
                     idMap[o.optLong("id")] = id
                     count++
                 }
@@ -87,7 +91,7 @@ object OtoBackup {
                 val key = o.optString("key")
                 val pin = when (o.optString("kind")) {
                     "folder" -> PinnedEntity("folder", key)
-                    "song" -> (song(key) ?: key.toLongOrNull()?.let { app.repository.library.value.byId[it] })?.let { PinnedEntity("song", "${it.id}") }
+                    "song" -> (key.toLongOrNull()?.let { byId[it] } ?: song(key))?.let { PinnedEntity("song", "${it.id}") }
                     "album" -> key.toLongOrNull()?.let { PinnedEntity("album", "$it") }
                     "artist" -> PinnedEntity("artist", key)
                     "playlist" -> key.toLongOrNull()?.let { idMap[it] }?.let { PinnedEntity("playlist", "$it") }
@@ -99,11 +103,14 @@ object OtoBackup {
 
         if (BackupManager.Part.HISTORY in parts) {
             val seen = dao.allEvents().map { it.songId to it.timestamp }.toHashSet()
+            val events = ArrayList<PlayEvent>()
             db.optJSONArray("playEvents").forEachObject { o ->
                 val s = song(o.optString("songPath")) ?: return@forEachObject
                 val t = o.optLong("startedAt")
-                if (seen.add(s.id to t)) { dao.insertEvent(PlayEvent(songId = s.id, timestamp = t, listenedMs = o.optLong("playedMs"))); count++ }
+                count++
+                if (seen.add(s.id to t)) events += PlayEvent(songId = s.id, timestamp = t, listenedMs = o.optLong("playedMs"))
             }
+            dao.insertEvents(events)
         }
 
         if (BackupManager.Part.SETTINGS in parts) {

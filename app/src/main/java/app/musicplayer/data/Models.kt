@@ -3,6 +3,8 @@ package app.musicplayer.data
 import android.content.ContentUris
 import android.net.Uri
 import android.provider.MediaStore
+import java.text.CollationKey
+import java.text.Collator
 
 data class Song(
     val id: Long,
@@ -28,7 +30,8 @@ data class Song(
 ) {
     val uri: Uri get() = if (docUri.isNotEmpty()) Uri.parse(docUri) else ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id)
     val isDocument: Boolean get() = docUri.isNotEmpty()
-    val artUri: Uri get() = if (SongArt.useMediaStore) albumArtUri(albumId) else SongArt.uri(this)
+    // MediaStore has no album art for files it doesn't list
+    val artUri: Uri get() = if (SongArt.useMediaStore && !isDocument) albumArtUri(albumId) else SongArt.uri(this)
     val folder: String get() = path.substringBeforeLast('/', "")
     val fileName: String get() = path.substringAfterLast('/')
     val trackNumber: Int get() = if (track >= 1000) track % 1000 else track
@@ -42,7 +45,7 @@ data class Album(
     val year: Int,
     val songs: List<Song>,
 ) {
-    val artUri: Uri get() = albumArtUri(id)
+    val artUri: Uri get() = CoverStore.uri(id) ?: songs.firstOrNull()?.takeIf { it.isDocument }?.artUri ?: albumArtUri(id)
     val duration: Long get() = songs.sumOf { it.duration }
     val dateAdded: Long get() = songs.maxOfOrNull { it.dateAdded } ?: 0
 }
@@ -99,42 +102,60 @@ data class SortOrder(val key: SortKey = SortKey.NAME, val ascending: Boolean = t
     }
 }
 
+/**
+ * Compares names the way a reader expects: accented letters sort with the plain ones, and case hardly matters.
+ * Each name's sort key is worked out once. Not for sharing between threads.
+ */
+fun <T> byName(name: (T) -> String): Comparator<T> {
+    val collator = Collator.getInstance()
+    val keys = HashMap<String, CollationKey>()
+    fun key(t: T) = name(t).let { n -> keys.getOrPut(n) { collator.getCollationKey(n) } }
+    return Comparator { a, b -> key(a).compareTo(key(b)) }
+}
+
+// Descending turns the chosen key around only: within an album the tracks still run first to last
+private fun <T> List<T>.ordered(o: SortOrder, key: Comparator<T>, ties: Comparator<T>? = null): List<T> {
+    val c = if (o.ascending) key else key.reversed()
+    return sortedWith(if (ties == null) c else c.then(ties))
+}
+
 fun List<Song>.sortedSongs(o: SortOrder): List<Song> {
-    val c: Comparator<Song> = when (o.key) {
-        SortKey.ARTIST -> compareBy(String.CASE_INSENSITIVE_ORDER) { it.artist }
-        SortKey.ALBUM -> compareBy(String.CASE_INSENSITIVE_ORDER) { it.album }
-        SortKey.ALBUM_ARTIST -> compareBy(String.CASE_INSENSITIVE_ORDER) { it.albumArtist }
-        SortKey.GENRE -> compareBy(String.CASE_INSENSITIVE_ORDER) { it.genre }
-        SortKey.COMPOSER -> compareBy(String.CASE_INSENSITIVE_ORDER) { it.composer }
-        SortKey.YEAR -> compareBy { it.year }
-        SortKey.DURATION -> compareBy { it.duration }
-        SortKey.DATE_ADDED -> compareBy { it.dateAdded }
-        SortKey.DATE_MODIFIED -> compareBy { it.dateModified }
-        SortKey.TRACK -> compareBy<Song> { it.discNumber }.thenBy { it.trackNumber }
-        else -> compareBy(String.CASE_INSENSITIVE_ORDER) { it.title }
+    val inAlbum: Comparator<Song> = compareBy<Song> { it.discNumber }.thenBy { it.trackNumber }.then(byName { it.title })
+    val albums: Comparator<Song> = byName<Song> { it.album }.then(inAlbum)
+    return when (o.key) {
+        SortKey.ARTIST -> ordered(o, byName { it.artist }, albums)
+        SortKey.ALBUM -> ordered(o, byName { it.album }, inAlbum)
+        SortKey.ALBUM_ARTIST -> ordered(o, byName { it.albumArtist }, albums)
+        SortKey.GENRE -> ordered(o, byName { it.genre }, byName { it.title })
+        SortKey.COMPOSER -> ordered(o, byName { it.composer }, byName { it.title })
+        SortKey.YEAR -> ordered(o, compareBy { it.year }, albums)
+        SortKey.DURATION -> ordered(o, compareBy { it.duration }, byName { it.title })
+        SortKey.DATE_ADDED -> ordered(o, compareBy { it.dateAdded }, albums)
+        SortKey.DATE_MODIFIED -> ordered(o, compareBy { it.dateModified }, albums)
+        SortKey.TRACK -> ordered(o, compareBy<Song> { it.discNumber }.thenBy { it.trackNumber }, byName { it.title })
+        else -> ordered(o, byName { it.title })
     }
-    return if (o.ascending) sortedWith(c) else sortedWith(c.reversed())
 }
 
 fun List<Album>.sortedAlbums(o: SortOrder): List<Album> {
-    val c: Comparator<Album> = when (o.key) {
-        SortKey.ARTIST -> compareBy(String.CASE_INSENSITIVE_ORDER) { it.artist }
-        SortKey.YEAR -> compareBy { it.year }
-        SortKey.SONG_COUNT -> compareBy { it.songs.size }
-        SortKey.DATE_ADDED -> compareBy { it.dateAdded }
-        SortKey.DURATION -> compareBy { it.duration }
-        else -> compareBy(String.CASE_INSENSITIVE_ORDER) { it.title }
+    val title: Comparator<Album> = byName { it.title }
+    return when (o.key) {
+        SortKey.ARTIST -> ordered(o, byName { it.artist }, title)
+        SortKey.YEAR -> ordered(o, compareBy { it.year }, title)
+        SortKey.SONG_COUNT -> ordered(o, compareBy { it.songs.size }, title)
+        SortKey.DATE_ADDED -> ordered(o, compareBy { it.dateAdded }, title)
+        SortKey.DURATION -> ordered(o, compareBy { it.duration }, title)
+        else -> ordered(o, title)
     }
-    return if (o.ascending) sortedWith(c) else sortedWith(c.reversed())
 }
 
 fun List<Artist>.sortedArtists(o: SortOrder): List<Artist> {
-    val c: Comparator<Artist> = when (o.key) {
-        SortKey.SONG_COUNT -> compareBy { it.songs.size }
-        SortKey.ALBUM_COUNT -> compareBy { it.albums.size }
-        else -> compareBy(String.CASE_INSENSITIVE_ORDER) { it.name }
+    val name: Comparator<Artist> = byName { it.name }
+    return when (o.key) {
+        SortKey.SONG_COUNT -> ordered(o, compareBy { it.songs.size }, name)
+        SortKey.ALBUM_COUNT -> ordered(o, compareBy { it.albums.size }, name)
+        else -> ordered(o, name)
     }
-    return if (o.ascending) sortedWith(c) else sortedWith(c.reversed())
 }
 
 fun formatDuration(ms: Long): String {

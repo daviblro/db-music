@@ -20,6 +20,6 @@ DecoderInfo decoderInfo(const Decoder *d);
 /** Writes up to maxFrames interleaved frames. Returns frames written, 0 at the end, -1 on error. */
 int decoderRead(Decoder *d, float *out, int maxFrames);
 bool decoderSeek(Decoder *d, int64_t frame);
-/** Title, artist, album, album artist, genre, year, track (UTF-8, empty when missing). */
+/** Title, artist, album, album artist, genre, year, track, disc (UTF-8, empty when missing). */
 std::vector<std::string> decoderTags(Decoder *d);
 void decoderClose(Decoder *d);

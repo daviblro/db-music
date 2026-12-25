@@ -12,6 +12,11 @@ import kotlin.math.pow
 object ReplayGain {
     private val cache = HashMap<String, Pair<Float?, Float?>>()
 
+    /** Volume of the current song (1 = unchanged): what "full volume" means for fades. */
+    @Volatile var current = 1f
+
+    fun cached(uri: Uri): Pair<Float?, Float?>? = synchronized(cache) { cache[uri.toString()] }
+
     /** (track gain dB, album gain dB); either may be null. */
     fun read(context: Context, uri: Uri): Pair<Float?, Float?> = synchronized(cache) { cache[uri.toString()] } ?: run {
         val result = runCatching {
@@ -20,7 +25,7 @@ object ReplayGain {
                     val size = ch.size()
                     fun chunk(pos: Long, len: Int): String {
                         val buf = java.nio.ByteBuffer.allocate(len.coerceAtMost((size - pos).toInt().coerceAtLeast(0)))
-                        ch.position(pos); while (buf.hasRemaining() && ch.read(buf) > 0) Unit
+                        ch.position(pos.coerceAtLeast(0)); while (buf.hasRemaining() && ch.read(buf) > 0) Unit
                         return String(buf.array(), 0, buf.position(), Charsets.ISO_8859_1).replace("\u0000", "")
                     }
                     val text = chunk(0, 512 * 1024) + "\n" + chunk((size - 64 * 1024).coerceAtLeast(0), 64 * 1024)

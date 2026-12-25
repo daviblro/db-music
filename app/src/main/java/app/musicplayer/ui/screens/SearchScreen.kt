@@ -9,6 +9,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -39,6 +41,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -52,6 +55,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.musicplayer.App
+import app.musicplayer.data.Album
+import app.musicplayer.data.Artist
 import app.musicplayer.data.Insights
 import app.musicplayer.data.db.SearchHistoryEntity
 import app.musicplayer.ui.LocalActions
@@ -61,9 +66,19 @@ import app.musicplayer.ui.components.ArtistListItem
 import app.musicplayer.ui.components.Artwork
 import app.musicplayer.ui.components.Eyebrow
 import app.musicplayer.ui.components.SongRow
+import java.text.Normalizer
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private val FILTERS = listOf("All", "Songs", "Albums", "Artists", "Playlists", "Genres")
+
+private val accentMarks = Regex("\\p{Mn}+")
+
+/** The text without its accents, so that "beyonce" finds "Beyoncé". */
+internal fun String.withoutAccents(): String =
+    if (all { it.code < 128 }) this else Normalizer.normalize(this, Normalizer.Form.NFD).replace(accentMarks, "")
 
 @Composable
 fun SearchScreen() {
@@ -72,23 +87,30 @@ fun SearchScreen() {
     val lib by app.repository.library.collectAsState()
     val events by app.events.collectAsState()
     val playlists by app.playlists.playlists.collectAsState()
-    val history by app.db.dao().searchHistory().collectAsState(initial = emptyList())
+    val history by remember { app.db.dao().searchHistory() }.collectAsState(initial = emptyList())
     var query by rememberSaveable { mutableStateOf("") }
     var filter by rememberSaveable { mutableStateOf("All") }
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }
 
     val q = query.trim()
-    val songs = remember(q, lib) { if (q.isEmpty()) emptyList() else lib.songs.filter { it.title.contains(q, true) || it.artist.contains(q, true) || it.album.contains(q, true) }.sortedBy { !it.title.startsWith(q, true) } }
-    val albums = remember(q, lib) { if (q.isEmpty()) emptyList() else lib.albums.filter { it.title.contains(q, true) || it.artist.contains(q, true) } }
-    val artists = remember(q, lib) { if (q.isEmpty()) emptyList() else lib.artists.filter { it.name.contains(q, true) } }
-    val pls = remember(q, playlists) { if (q.isEmpty()) emptyList() else playlists.filter { it.name.contains(q, true) } }
-    val genres = remember(q, lib) { if (q.isEmpty()) emptyList() else lib.genres.filter { it.name.contains(q, true) } }
+    val needle = q.withoutAccents()
+    fun matches(text: String) = text.withoutAccents().contains(needle, true)
+    val songs = remember(q, lib) { if (q.isEmpty()) emptyList() else lib.songs.filter { matches(it.title) || matches(it.artist) || matches(it.album) }.sortedBy { !it.title.withoutAccents().startsWith(needle, true) } }
+    val albums = remember(q, lib) { if (q.isEmpty()) emptyList() else lib.albums.filter { matches(it.title) || matches(it.artist) } }
+    val artists = remember(q, lib) { if (q.isEmpty()) emptyList() else lib.artists.filter { matches(it.name) } }
+    val pls = remember(q, playlists) { if (q.isEmpty()) emptyList() else playlists.filter { matches(it.name) } }
+    val genres = remember(q, lib) { if (q.isEmpty()) emptyList() else lib.genres.filter { matches(it.name) } }
+    // Goes through the whole history, so not on the main thread
+    val recent by produceState(emptyList<Artist>() to emptyList<Album>(), events, lib) {
+        value = withContext(Dispatchers.Default) { Insights.recentArtists(events, lib, 3) to Insights.recentAlbums(events, lib, 5) }
+    }
     fun saveQuery() { if (q.isNotEmpty()) app.scope.launch { app.db.dao().addSearch(SearchHistoryEntity(q)) } }
 
-    Column(Modifier.fillMaxSize()) {
+    // The keyboard is up most of the time here: the results end above it
+    Column(Modifier.fillMaxSize().imePadding()) {
         Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
-            Row(Modifier.statusBarsPadding().fillMaxWidth().height(56.dp).padding(horizontal = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.statusBarsPadding().fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 3.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = { actions.nav.popBackStack() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
                 Spacer(Modifier.width(7.dp))
                 BasicTextField(
@@ -129,8 +151,7 @@ fun SearchScreen() {
                     item { Text("Clear all", color = MaterialTheme.colorScheme.primary, modifier = Modifier.clickable { app.scope.launch { app.db.dao().clearSearches() } }.padding(20.dp, 7.dp)) }
                     item { HorizontalDivider(Modifier.padding(vertical = 7.dp)) }
                 }
-                val recentArtists = Insights.recentArtists(events, lib, 3)
-                val recentAlbums = Insights.recentAlbums(events, lib, 5)
+                val (recentArtists, recentAlbums) = recent
                 if (recentArtists.isNotEmpty() || recentAlbums.isNotEmpty()) {
                     item { Eyebrow("Recently played", Modifier.padding(start = 20.dp, top = 7.dp, bottom = 7.dp), MaterialTheme.colorScheme.onSurfaceVariant) }
                     items(recentArtists, key = { "ra" + it.name }) { ArtistListItem(it) }
@@ -142,11 +163,17 @@ fun SearchScreen() {
             if (nothing) item {
                 Column(Modifier.fillMaxWidth().padding(40.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     Text("No results for “$q”", style = MaterialTheme.typography.titleLarge)
-                    val suggestion = remember(q, lib) { didYouMean(q, lib) }
-                    if (suggestion != null) {
+                    // Compares against every name: off the main thread, and once typing pauses
+                    val suggestion by produceState<String?>(null, q, lib) {
+                        value = null
+                        delay(250)
+                        value = withContext(Dispatchers.Default) { didYouMean(q, lib) }
+                    }
+                    val close = suggestion
+                    if (close != null) {
                         Spacer(Modifier.height(12.dp))
                         Text("Did you mean?", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        androidx.compose.material3.AssistChip(onClick = { query = suggestion }, label = { Text(suggestion) }, modifier = Modifier.padding(top = 6.dp))
+                        androidx.compose.material3.AssistChip(onClick = { query = close }, label = { Text(close) }, modifier = Modifier.padding(top = 6.dp))
                     } else Text("Try a different term", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
@@ -187,7 +214,7 @@ fun SearchScreen() {
 
 /** Closest title, artist or album name to [q] by edit distance, when it is close enough to be a typo. */
 internal fun didYouMean(q: String, lib: app.musicplayer.data.Library): String? {
-    val needle = q.lowercase()
+    val needle = q.withoutAccents().lowercase()
     if (needle.length < 3) return null
     fun dist(a: String, b: String): Int {
         val prev = IntArray(b.length + 1) { it }; val cur = IntArray(b.length + 1)
@@ -200,7 +227,7 @@ internal fun didYouMean(q: String, lib: app.musicplayer.data.Library): String? {
     }
     val names = (lib.artists.map { it.name } + lib.albums.map { it.title } + lib.songs.map { it.title }).distinct()
     return names.asSequence().flatMap { n -> sequenceOf(n) + n.split(' ').filter { it.length >= 3 }.asSequence() }
-        .map { n -> val l = n.lowercase(); n to (needle.length - 1..needle.length + 1).minOf { dist(needle, l.take(it)) } }
+        .map { n -> val l = n.withoutAccents().lowercase(); n to (needle.length - 1..needle.length + 1).minOf { dist(needle, l.take(it)) } }
         .filter { it.second <= maxOf(1, (needle.length + 1) / 3) }
         .minByOrNull { it.second }?.first
 }

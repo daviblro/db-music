@@ -3,7 +3,7 @@ package app.musicplayer.playback
 import android.content.ComponentName
 import android.content.Context
 import android.net.Uri
-import androidx.core.content.edit
+import android.widget.Toast
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
@@ -18,6 +18,7 @@ import app.musicplayer.data.db.MusicDao
 import com.google.common.util.concurrent.MoreExecutors
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -40,6 +41,17 @@ data class PlayerState(
     val speed: Float = 1f,
 )
 
+/**
+ * What is left of a saved queue once the songs that are gone are dropped: the songs, the index to resume at, and the
+ * position (0 when the song that was playing is gone).
+ */
+internal fun <T : Any> resumeQueue(ids: List<String>, index: Int, position: Long, find: (Long) -> T?): Triple<List<T>, Int, Long> {
+    val found = ids.map { id -> id.toLongOrNull()?.let(find) }
+    val songs = found.filterNotNull()
+    val at = found.take(index.coerceAtLeast(0)).count { it != null }.coerceIn(0, (songs.size - 1).coerceAtLeast(0))
+    return Triple(songs, at, if (found.getOrNull(index) != null) position else 0L)
+}
+
 class PlayerConnection(
     private val context: Context,
     private val repository: MediaRepository,
@@ -55,17 +67,32 @@ class PlayerConnection(
     private val pending = mutableListOf<(MediaController) -> Unit>()
     private val prefs = context.getSharedPreferences("queue", Context.MODE_PRIVATE)
     private var restored = false
+    private var connecting = false
+    private var started = false
+    /** The player's index of each song in [queue]; songs that left the library stay in the player but aren't shown. */
+    private var rows: List<Int> = emptyList()
+    private var queue: List<Song> = emptyList()
+    private var builtFrom: Pair<Timeline, Any>? = null
+    private var fadeJob: Job? = null
+    private var fadingOut = false
 
     val favorites: StateFlow<Set<Long>> = dao.favoriteIds().map { it.toSet() }
         .stateIn(scope, SharingStarted.Eagerly, emptySet())
 
     @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     fun connect() {
-        if (controller != null) return
+        if (controller != null || connecting) return
+        connecting = true
         val token = SessionToken(context, ComponentName(context, PlaybackService::class.java))
         val future = MediaController.Builder(context, token).buildAsync()
         future.addListener({
-            val c = runCatching { future.get() }.getOrNull() ?: return@addListener
+            connecting = false
+            val c = runCatching { future.get() }.getOrNull()
+            if (c == null) {
+                if (pending.isNotEmpty()) Toast.makeText(context, "Couldn't start playback", Toast.LENGTH_LONG).show()
+                pending.clear()
+                return@addListener
+            }
             controller = c
             c.addListener(object : Player.Listener {
                 override fun onEvents(player: Player, events: Player.Events) { sync() }
@@ -76,10 +103,12 @@ class PlayerConnection(
             if (!restored) restoreQueue(c)
         }, MoreExecutors.directExecutor())
 
+        if (started) return
+        started = true
         scope.launch { repository.library.collect { sync() } }
         scope.launch {
             while (isActive) {
-                controller?.let { _position.value = it.currentPosition }
+                controller?.let { if (it.isPlaying && _position.subscriptionCount.value > 0) _position.value = it.currentPosition }
                 delay(250)
             }
         }
@@ -92,8 +121,16 @@ class PlayerConnection(
 
     private fun sync() {
         val c = controller ?: return
-        val lib = repository.library.value.byId
-        val queue = (0 until c.mediaItemCount).mapNotNull { c.getMediaItemAt(it).mediaId.toLongOrNull()?.let(lib::get) }
+        val library = repository.library.value
+        val lib = library.byId
+        val timeline = c.currentTimeline
+        // Going through the whole queue is only needed when it or the library changed, not on every play, pause or seek
+        if (builtFrom?.first !== timeline || builtFrom?.second !== library) {
+            builtFrom = timeline to library
+            val all = (0 until c.mediaItemCount).map { c.getMediaItemAt(it).mediaId }
+            val shown = all.mapIndexedNotNull { i, id -> id.toLongOrNull()?.let(lib::get)?.let { i to it } }
+            rows = shown.map { it.first }; queue = shown.map { it.second }
+        }
         val cur = c.currentMediaItem
         _state.value = PlayerState(
             current = cur?.mediaId?.toLongOrNull()?.let(lib::get),
@@ -103,32 +140,23 @@ class PlayerConnection(
             repeatMode = c.repeatMode,
             shuffle = c.shuffleModeEnabled,
             queue = queue,
-            index = c.currentMediaItemIndex,
+            index = rows.binarySearch(c.currentMediaItemIndex).coerceAtLeast(-1),
             speed = c.playbackParameters.speed,
         )
         _position.value = c.currentPosition
-        saveQueue(c)
     }
 
-    private fun saveQueue(c: MediaController) {
-        if (!restored) return
-        val ids = (0 until c.mediaItemCount).joinToString(",") { c.getMediaItemAt(it).mediaId }
-        prefs.edit {
-            putString("ids", ids); putInt("index", c.currentMediaItemIndex)
-            putLong("pos", c.currentPosition); putBoolean("shuffle", c.shuffleModeEnabled); putInt("repeat", c.repeatMode)
-        }
-    }
-
+    /** [PlaybackService] saves the queue. */
     private fun restoreQueue(c: MediaController) {
         scope.launch {
             if (c.mediaItemCount == 0) {
                 val lib = repository.library.first { it.loaded }.byId
-                val ids = prefs.getString("ids", "").orEmpty().split(',').mapNotNull { it.toLongOrNull() }.mapNotNull(lib::get)
-                if (ids.isNotEmpty()) {
-                    val idx = prefs.getInt("index", 0).coerceIn(0, ids.lastIndex)
+                val (songs, idx, pos) = resumeQueue(prefs.getString("ids", "").orEmpty().split(','), prefs.getInt("index", 0), prefs.getLong("pos", 0), lib::get)
+                // Something may have been started while the library was loading
+                if (songs.isNotEmpty() && c.mediaItemCount == 0) {
                     // The saved queue is already in shuffled order: turn shuffle on before it is loaded so it isn't reshuffled
                     c.shuffleModeEnabled = prefs.getBoolean("shuffle", false)
-                    c.setMediaItems(ids.map { it.toMediaItem() }, idx, prefs.getLong("pos", 0))
+                    c.setMediaItems(songs.map { it.toMediaItem() }, idx, pos)
                     c.repeatMode = prefs.getInt("repeat", Player.REPEAT_MODE_OFF)
                     c.prepare()
                 }
@@ -158,7 +186,7 @@ class PlayerConnection(
 
     fun playUri(uri: Uri) = withController { c ->
         c.setMediaItem(MediaItem.Builder().setUri(uri).setMediaId(uri.toString()).build())
-        c.prepare(); c.play()
+        c.prepare(); playNowInFull(c)
     }
 
     fun playNext(songs: List<Song>) = withController { c ->
@@ -191,33 +219,55 @@ class PlayerConnection(
         c.addMediaItems(songs.map { it.toMediaItem() })
     }
 
-    fun togglePlay() = withController { c -> if (c.isPlaying) fadePause(c) else fadePlay(c) }
+    fun togglePlay() = withController { c -> if (c.isPlaying && !fadingOut) fadePause(c) else fadePlay(c) }
+
+    /** Stops a fade halfway; true when there was one, so the volume is still off. */
+    private fun cutFade(): Boolean {
+        val cut = fadeJob?.isActive == true
+        fadeJob?.cancel(); fadingOut = false
+        return cut
+    }
+
+    /** After an error the player has to load its song again before it can play. */
+    private fun wake(c: MediaController) { if (c.playbackState == Player.STATE_IDLE && c.mediaItemCount > 0) c.prepare() }
+
+    private fun playNowInFull(c: MediaController) {
+        // Only after a fade: the service already set the new song's own volume, which isn't known here yet
+        if (cutFade() && !c.isRemote) c.volume = ReplayGain.current
+        c.play()
+    }
 
     private fun fadePlay(c: MediaController) {
+        wake(c)
         val ms = settings.state.value.fadeMs
-        if (ms <= 0) { c.volume = 1f; c.play(); return }
-        scope.launch {
+        if (ms <= 0 || c.isRemote) { playNowInFull(c); return }
+        cutFade()
+        fadeJob = scope.launch {
             c.volume = 0f; c.play()
             val steps = 10
-            repeat(steps) { i -> delay(ms.toLong() / steps); c.volume = (i + 1f) / steps }
+            repeat(steps) { i -> delay(ms.toLong() / steps); c.volume = (i + 1f) / steps * ReplayGain.current }
         }
     }
 
     private fun fadePause(c: MediaController) {
         val ms = settings.state.value.fadeMs
-        if (ms <= 0) { c.pause(); return }
-        scope.launch {
+        cutFade()
+        if (ms <= 0 || c.isRemote) { c.pause(); return }
+        fadingOut = true
+        fadeJob = scope.launch {
             val steps = 10
-            repeat(steps) { i -> delay(ms.toLong() / steps); c.volume = 1f - (i + 1f) / steps }
-            c.pause(); c.volume = 1f
+            repeat(steps) { i -> delay(ms.toLong() / steps); c.volume = (1f - (i + 1f) / steps) * ReplayGain.current }
+            c.pause(); c.volume = ReplayGain.current; fadingOut = false
         }
     }
 
-    fun next() = withController { it.seekToNext() }
-    fun previous() = withController { if (it.currentPosition > 3000) it.seekTo(0) else it.seekToPrevious() }
+    fun next() = withController { it.seekToNext(); wake(it) }
+    fun previous() = withController { wake(it); if (it.currentPosition > 3000) it.seekTo(0) else it.seekToPrevious() }
     fun seekTo(ms: Long) = withController { it.seekTo(ms) }
     fun seekBy(ms: Long) = withController { it.seekTo((it.currentPosition + ms).coerceAtLeast(0)) }
-    fun skipTo(index: Int) = withController { it.seekTo(index, 0); it.play() }
+    /** Queue actions take an index in [PlayerState.queue]. */
+    private fun row(index: Int) = rows.getOrElse(index) { index }
+    fun skipTo(index: Int) = withController { it.seekTo(row(index), 0); wake(it); playNowInFull(it) }
 
     fun cycleRepeat() = withController {
         it.repeatMode = when (it.repeatMode) {
@@ -228,8 +278,8 @@ class PlayerConnection(
     }
 
     fun toggleShuffle() = withController { it.shuffleModeEnabled = !it.shuffleModeEnabled }
-    fun removeAt(index: Int) = withController { it.removeMediaItem(index) }
-    fun move(from: Int, to: Int) = withController { it.moveMediaItem(from, to) }
+    fun removeAt(index: Int) = withController { it.removeMediaItem(row(index)) }
+    fun move(from: Int, to: Int) = withController { it.moveMediaItem(row(from), row(to)) }
     fun clearQueue() = withController { it.clearMediaItems() }
 
     /** Swipe-down on the mini player: stop, empty the queue (and the saved one) so the player goes away. */
@@ -239,7 +289,12 @@ class PlayerConnection(
         settings.setSpeed(speed); settings.setPitch(pitch)
     }
 
-    fun setVolume(v: Float) = withController { it.volume = v }
+    /** The file of [songId] was just rewritten (tags, lyrics): read it again from where it is. */
+    fun reloadIfCurrent(songId: Long) {
+        val c = controller ?: return
+        if (c.currentMediaItem?.mediaId != songId.toString() || c.isRemote || c.playbackState == Player.STATE_IDLE) return
+        c.stop(); c.prepare()
+    }
 
     val controllerOrNull: Player? get() = controller
 
@@ -252,23 +307,4 @@ class PlayerConnection(
             if (favorites.value.contains(song.id)) dao.removeFavorite(song.id) else dao.addFavorite(FavoriteEntity(song.id))
         }
     }
-
-    /** Order in which songs will actually be played (respecting shuffle). */
-    fun playbackOrder(): List<Int> {
-        val c = controller ?: return emptyList()
-        val tl = c.currentTimeline
-        if (tl.isEmpty) return emptyList()
-        val out = mutableListOf<Int>()
-        var i = tl.getFirstWindowIndex(c.shuffleModeEnabled)
-        while (i != C_INDEX_UNSET && out.size < tl.windowCount) {
-            out += i
-            i = tl.getNextWindowIndex(i, Player.REPEAT_MODE_OFF, c.shuffleModeEnabled)
-        }
-        return out
-    }
-
-    private companion object { const val C_INDEX_UNSET = androidx.media3.common.C.INDEX_UNSET }
 }
-
-@Suppress("unused")
-private fun Timeline.isEmptyTimeline() = isEmpty

@@ -6,6 +6,8 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 # Smaller binaries: drop unused functions (the encoders) at link time.
 add_compile_options(-O2 -ffunction-sections -fdata-sections -fvisibility=hidden -w)
+# 64-bit file offsets on 32-bit ABIs too: DSD files can pass 2 GB.
+add_compile_definitions(_FILE_OFFSET_BITS=64)
 
 # ---- WavPack (BSD-3-Clause, third_party/wavpack/COPYING) ----
 set(WV third_party/wavpack/src)

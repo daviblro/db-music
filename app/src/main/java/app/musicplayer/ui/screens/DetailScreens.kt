@@ -54,12 +54,14 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -86,6 +88,8 @@ import app.musicplayer.ui.components.Artwork
 import app.musicplayer.ui.components.EmptyState
 import app.musicplayer.ui.components.RoundIconButton
 import app.musicplayer.ui.components.SongRow
+import app.musicplayer.ui.components.rememberArt
+import app.musicplayer.ui.components.shareSongs
 import app.musicplayer.ui.theme.MonoFamily
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.launch
@@ -112,13 +116,13 @@ private fun CollapsingBar(visible: Boolean, title: String, art: Any?, onMenu: ()
     }
 }
 
-/** Shares the songs' audio files. */
-fun shareSongs(ctx: android.content.Context, songs: List<Song>) {
-    if (songs.isEmpty()) return
-    val i = if (songs.size == 1) android.content.Intent(android.content.Intent.ACTION_SEND).putExtra(android.content.Intent.EXTRA_STREAM, songs[0].uri)
-    else android.content.Intent(android.content.Intent.ACTION_SEND_MULTIPLE).putParcelableArrayListExtra(android.content.Intent.EXTRA_STREAM, ArrayList(songs.map { it.uri }))
-    i.setType("audio/*").addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
-    ctx.startActivity(android.content.Intent.createChooser(i, "Share"))
+/** A page whose album, artist or playlist no longer exists: still has a way back. */
+@Composable
+private fun GonePage(title: String, icon: ImageVector, message: String) {
+    Column(Modifier.fillMaxSize()) {
+        SimpleTopBar(title)
+        EmptyState(icon, message)
+    }
 }
 
 @Composable
@@ -132,7 +136,9 @@ fun AlbumDetailScreen(id: Long) {
     val actions = LocalActions.current
     val lib by app.repository.library.collectAsState()
     val album = lib.album(id)
-    if (album == null) { if (lib.loaded) EmptyState(Icons.Default.Album, "No albums found"); return }
+    if (album == null) { if (lib.loaded) GonePage("Album", Icons.Default.Album, "No albums found"); return }
+    // A cover fetched or removed here changes the art's address without changing the library
+    val art = rememberArt(album) { album.artUri }
     val listState = rememberLazyListState()
     val collapsed by remember { derivedStateOf { listState.firstVisibleItemIndex > 0 } }
     val artist = lib.artist(album.artist)
@@ -149,11 +155,11 @@ fun AlbumDetailScreen(id: Long) {
             item {
                 Box(Modifier.fillMaxWidth()) {
                     if (Build.VERSION.SDK_INT >= 31) {
-                        AsyncImage(album.artUri, null, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize().blur(33.dp))
+                        AsyncImage(art, null, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize().blur(33.dp))
                     }
                     Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(Color.Black.copy(0.25f), MaterialTheme.colorScheme.background))))
                     Column(Modifier.fillMaxWidth().statusBarsPadding().padding(top = 64.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                        Artwork(album.artUri, Modifier.size(200.dp), RoundedCornerShape(20.dp), Icons.Default.Album)
+                        Artwork(art, Modifier.size(200.dp), RoundedCornerShape(20.dp), Icons.Default.Album)
                         Spacer(Modifier.height(8.dp))
                         Text(album.title, style = MaterialTheme.typography.headlineLarge.copy(fontSize = 34.sp, lineHeight = 40.sp, fontWeight = FontWeight.Bold), textAlign = TextAlign.Center, modifier = Modifier.padding(horizontal = 20.dp))
                         Spacer(Modifier.height(4.dp))
@@ -204,7 +210,7 @@ fun AlbumDetailScreen(id: Long) {
                 LazyRow(contentPadding = PaddingValues(horizontal = 10.dp)) { items(more, key = { it.id }) { AlbumGridItem(it, Modifier.width(142.dp)) } }
             }
         }
-        CollapsingBar(collapsed, album.title, album.artUri, onMenu = { menu = true }) {
+        CollapsingBar(collapsed, album.title, art, onMenu = { menu = true }) {
             PageMenu(menu, { menu = false }, listOf(
                 "Tag editor" to { actions.navigate(Routes.albumTagEditor(album.id)) },
                 "Shuffle" to { app.player.shuffle(songs) },
@@ -227,14 +233,14 @@ fun ArtistDetailScreen(name: String, albumArtist: Boolean) {
     val actions = LocalActions.current
     val lib by app.repository.library.collectAsState()
     val settings by app.settings.state.collectAsState()
-    val pinned by app.db.dao().pinned().collectAsState(initial = emptyList())
+    val pinned by remember { app.db.dao().pinned() }.collectAsState(initial = emptyList())
     val artist = (if (albumArtist) lib.albumArtists else lib.artists).firstOrNull { it.name.equals(name, true) } ?: lib.artist(name)
-    if (artist == null) { if (lib.loaded) EmptyState(Icons.Default.Album, "No artists found"); return }
+    if (artist == null) { if (lib.loaded) GonePage("Artist", Icons.Default.Album, "No artists found"); return }
     val listState = rememberLazyListState()
     val collapsed by remember { derivedStateOf { listState.firstVisibleItemIndex > 0 } }
     var bio by remember { mutableStateOf<String?>(null) }
-    var bioExpanded by remember { mutableStateOf(false) }
-    var showAllSongs by remember { mutableStateOf(false) }
+    var bioExpanded by rememberSaveable { mutableStateOf(false) }
+    var showAllSongs by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(artist.name) { bio = ArtistImages.fetchBio(artist.name) }
     val isPinned = pinned.any { it.type == "artist" && it.key == artist.name }
     val ownAlbums = artist.albums.filter { it.artist.equals(artist.name, true) }
@@ -331,9 +337,13 @@ fun PlaylistDetailScreen(id: Long) {
     var lastSort by remember { mutableStateOf(SortOrder()) }
     val pickArt = rememberArtworkPicker { bytes -> CoverStore.setCustom("playlist:$id", bytes); actions.toast("Artwork saved") }
     val exporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("audio/x-mpegurl")) { uri ->
-        if (uri != null && pl != null) app.scope.launch { app.playlists.exportM3u(pl, uri); actions.toast("Saved at location ${uri.lastPathSegment}") }
+        if (uri != null && pl != null) exportTo(pl, uri, actions::toast)
     }
-    if (pl == null) return
+    if (pl == null) {
+        val lib by app.repository.library.collectAsState()
+        if (lib.loaded) GonePage("Playlist", Icons.AutoMirrored.Filled.QueueMusic, "Playlist not found")
+        return
+    }
     Column(Modifier.fillMaxSize()) {
         SimpleTopBar(pl.name, "${pl.songs.size} ${if (pl.songs.size == 1) "Song" else "Songs"}") {
             Box {
@@ -353,13 +363,15 @@ fun PlaylistDetailScreen(id: Long) {
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 13.dp)) {
             item { PlayShuffleRow(pl.songs) }
             itemsIndexed(pl.songs, key = { i, s -> "$i-${s.id}" }) { i, s ->
-                SongRow(s, pool = pl.songs, onClick = { app.player.play(pl.songs, i) }, onMenu = { actions.openSongMenu(s, playlistId = pl.id) })
+                SongRow(s, pool = pl.songs, onClick = { app.player.play(pl.songs, i) }, onMenu = {
+                    actions.openSongMenu(s, playlistId = pl.id, occurrence = pl.songs.take(i).count { it.id == s.id })
+                })
             }
         }
     }
     if (sortOpen) SortSheet("Playlist", lastSort, listOf(SortKey.NAME, SortKey.ALBUM, SortKey.ARTIST, SortKey.DURATION, SortKey.YEAR, SortKey.DATE_ADDED), { o ->
         lastSort = o
-        app.scope.launch { app.playlists.setSongs(pl.id, pl.songs.sortedSongs(o).map { it.id }) }
+        app.scope.launch { app.playlists.reorder(pl.id, pl.songs.sortedSongs(o).map { it.id }) }
     }, { sortOpen = false })
 }
 
@@ -371,10 +383,24 @@ fun savePlaylist(pl: Playlist, ask: (String) -> Unit, toast: (String) -> Unit) {
     val target = tree?.let { androidx.documentfile.provider.DocumentFile.fromTreeUri(ctx, it) }?.takeIf { it.canWrite() }
     if (target == null) ask("${pl.name}.m3u")
     else app.scope.launch {
-        target.findFile("${pl.name}.m3u")?.delete()
-        val f = target.createFile("audio/x-mpegurl", "${pl.name}.m3u")
-        if (f != null) { app.playlists.exportM3u(pl, f.uri); toast("Saved at location ${target.name}/${pl.name}.m3u") }
-        else ask("${pl.name}.m3u")
+        val f = runCatching {
+            target.findFile("${pl.name}.m3u")?.delete()
+            target.createFile("audio/x-mpegurl", "${pl.name}.m3u")
+        }.getOrNull()
+        if (f == null) ask("${pl.name}.m3u")
+        else runCatching { app.playlists.exportM3u(pl, f.uri) }
+            .onSuccess { toast("Saved at location ${target.name}/${pl.name}.m3u") }
+            .onFailure { toast("Couldn't save the playlist") }
+    }
+}
+
+/** Writes [pl] to the file picked in the system dialog. */
+fun exportTo(pl: Playlist, uri: android.net.Uri, toast: (String) -> Unit) {
+    val app = App.instance
+    app.scope.launch {
+        runCatching { app.playlists.exportM3u(pl, uri) }
+            .onSuccess { toast("Saved at location ${uri.lastPathSegment}") }
+            .onFailure { toast("Couldn't save the playlist") }
     }
 }
 

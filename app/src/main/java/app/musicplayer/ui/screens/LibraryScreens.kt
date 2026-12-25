@@ -33,6 +33,9 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -115,9 +118,11 @@ fun AlbumsScreen() {
     val app = App.instance
     val lib by app.repository.library.collectAsState()
     val s by app.settings.state.collectAsState()
-    val albums = remember(lib, s.albumSort) { lib.albums.sortedAlbums(s.albumSort) }
-    if (lib.loaded && albums.isEmpty()) { EmptyState(Icons.Default.Album, "No albums found"); return }
-    LazyVerticalGrid(GridCells.Fixed(if (s.albumsGrid) 2 else 1), Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+    val albums = remember(lib, s.albumSort, s.includeSingles) {
+        (if (s.includeSingles) lib.albums else lib.albums.filter { it.songs.size > 1 }).sortedAlbums(s.albumSort)
+    }
+    if (lib.loaded && lib.albums.isEmpty()) { EmptyState(Icons.Default.Album, "No albums found"); return }
+    LazyVerticalGrid(GridCells.Fixed(if (s.albumsGrid) gridColumns() else 1), Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item(span = { GridItemSpan(maxLineSpan) }) {
             SortBar(s.albumSort, listOf(SortKey.NAME, SortKey.ARTIST, SortKey.YEAR, SortKey.SONG_COUNT, SortKey.DATE_ADDED), app.settings::setAlbumSort,
                 onShuffle = { app.player.shuffle(albums.flatMap { it.songs }) }, grid = s.albumsGrid, onGrid = app.settings::setAlbumsGrid, bottomPadding = 0.dp,
@@ -126,6 +131,10 @@ fun AlbumsScreen() {
                 })
         }
         items(albums, key = { it.id }) { if (s.albumsGrid) AlbumGridItem(it) else AlbumListItem(it) }
+        // Every album is a single and they are hidden: the sort bar stays so the switch can be turned back on
+        if (lib.loaded && albums.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
+            Text("No albums with more than one song", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 24.dp))
+        }
     }
 }
 
@@ -152,7 +161,7 @@ fun ArtistsScreen() {
     val s by app.settings.state.collectAsState()
     val artists = remember(lib, s.artistSort, s.showAlbumArtist) { (if (s.showAlbumArtist) lib.albumArtists else lib.artists).sortedArtists(s.artistSort) }
     if (lib.loaded && artists.isEmpty()) { EmptyState(Icons.Default.Groups, "No artists found"); return }
-    LazyVerticalGrid(GridCells.Fixed(if (s.artistsGrid) 2 else 1), Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+    LazyVerticalGrid(GridCells.Fixed(if (s.artistsGrid) gridColumns() else 1), Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item(span = { GridItemSpan(maxLineSpan) }) {
             SortBar(s.artistSort, listOf(SortKey.NAME, SortKey.SONG_COUNT, SortKey.ALBUM_COUNT), app.settings::setArtistSort, grid = s.artistsGrid, onGrid = app.settings::setArtistsGrid, bottomPadding = 0.dp,
                 eyebrow = "Artists", sheetHeader = {
@@ -163,13 +172,17 @@ fun ArtistsScreen() {
     }
 }
 
+/** Two columns on a phone, more when the screen is wider (landscape, tablets). */
+@Composable
+private fun gridColumns(): Int = maxOf(2, LocalConfiguration.current.screenWidthDp / 180)
+
 @Composable
 fun GenresScreen() {
     val app = App.instance
     val actions = LocalActions.current
     val lib by app.repository.library.collectAsState()
     if (lib.loaded && lib.genres.isEmpty()) { EmptyState(Icons.Default.Category, "No genres found"); return }
-    LazyVerticalGrid(GridCells.Fixed(2), Modifier.fillMaxSize(), contentPadding = PaddingValues(8.dp)) {
+    LazyVerticalGrid(GridCells.Fixed(gridColumns()), Modifier.fillMaxSize(), contentPadding = PaddingValues(8.dp)) {
         items(lib.genres, key = { it.name }) { g ->
             PlaylistTile(g.name, g.songs.firstOrNull()?.artUri, subtitle = "${g.songs.size} Songs") { actions.navigate(Routes.genre(g.name)) }
         }
@@ -200,6 +213,7 @@ private fun FileExplorer(start: String?) {
     val root = if (start == null || start.startsWith(commonRoot)) commonRoot else start
     val initial = start ?: home ?: commonRoot
     var current by rememberSaveable(initial) { mutableStateOf(initial) }
+    val scrolls = rememberSaveableStateHolder()
     fun under(dir: String) = lib.folders.filter { it.path.trimEnd('/') == dir || it.path.startsWith("$dir/") }
     val children = remember(lib, current) {
         paths.filter { it.startsWith("$current/") }
@@ -267,21 +281,26 @@ private fun FileExplorer(start: String?) {
                 current.removePrefix("$root/").split('/').forEach { seg -> p = "$p/$seg"; add(p) }
             }
         }
+        // Keep the current folder, at the end of the path, in view
+        val crumbScroll = rememberScrollState()
+        LaunchedEffect(current, crumbScroll.maxValue) { crumbScroll.scrollTo(crumbScroll.maxValue) }
         Row(
-            Modifier.fillMaxWidth().height(48.dp).horizontalScroll(rememberScrollState()).padding(start = 72.dp, end = 16.dp),
+            Modifier.fillMaxWidth().height(48.dp).horizontalScroll(crumbScroll).padding(start = 72.dp, end = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             crumbs.forEachIndexed { i, c ->
                 if (i > 0) Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.padding(horizontal = 12.dp).size(22.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text(
-                    c.substringAfterLast('/').ifEmpty { "/" }.uppercase(),
+                    PlaylistRepository.folderName(c).ifEmpty { "/" }.uppercase(),
                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp),
                     color = if (c == current) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.clickable { current = c },
                 )
             }
         }
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 8.dp, bottom = 96.dp)) {
+        // Each folder keeps its own scroll position
+        scrolls.SaveableStateProvider(current) {
+        LazyColumn(Modifier.fillMaxSize(), state = rememberLazyListState(), contentPadding = PaddingValues(top = 8.dp, bottom = 96.dp)) {
             items(children, key = { "d:$it" }) { dir ->
                 val n = under(dir).sumOf { it.songs.size }
                 val on = dir in selected
@@ -306,6 +325,7 @@ private fun FileExplorer(start: String?) {
             }
             itemsIndexed(songs, key = { _, it -> it.id }) { i, s -> SongRow(s, pool = songs, onClick = { app.player.play(songs, i) }) }
             if (children.isEmpty() && songs.isEmpty()) item { EmptyState(Icons.Default.Folder, "No content here") }
+        }
         }
     }
         val turnLabel = if (selected.size == 1) "Turn into playlist" else "Turn into ${selected.size} playlists"
@@ -401,7 +421,7 @@ private fun FolderHomeIcon() {
 fun GenreDetailScreen(name: String) {
     val app = App.instance
     val lib by app.repository.library.collectAsState()
-    val songs = lib.genres.firstOrNull { it.name == name }?.songs.orEmpty()
+    val songs = lib.genres.firstOrNull { it.name.equals(name, true) }?.songs.orEmpty()
     SongListBody(name, "${songs.size} Songs", songs)
 }
 
@@ -412,15 +432,17 @@ fun SongListScreen(kind: String) {
     val lib by app.repository.library.collectAsState()
     val events by app.events.collectAsState()
     val favs by app.player.favorites.collectAsState()
-    val favOrder by app.db.dao().favoriteIds().collectAsState(initial = emptyList())
+    val favOrder by remember { app.db.dao().favoriteIds() }.collectAsState(initial = emptyList())
     val s by app.settings.state.collectAsState()
-    val (title, songs) = when {
-        kind == ListKind.HISTORY -> "History" to Insights.recentlyPlayed(events.filter { it.timestamp >= System.currentTimeMillis() - s.recentlyPlayedIntervalDays * 86_400_000L }, lib, 500)
-        kind == ListKind.FAVORITES -> "Favorites" to favOrder.filter { it in favs }.mapNotNull { lib.byId[it] }
-        kind == ListKind.MOST_PLAYED -> "Most played" to Insights.mostPlayed(events, lib, 100)
-        kind == ListKind.RECENTLY_ADDED -> "Last added" to lib.songs.filter { it.dateAdded >= System.currentTimeMillis() - s.lastAddedIntervalDays * 86_400_000L }.sortedByDescending { it.dateAdded }
-        kind.startsWith("mix:") -> MixHolder.mixes.firstOrNull { it.id == kind.removePrefix("mix:") }.let { (it?.title?.replace('\n', ' ') ?: "Mix") to it?.songs.orEmpty() }
-        else -> "" to emptyList()
+    val (title, songs) = remember(kind, lib, events, favs, favOrder, s.recentlyPlayedIntervalDays, s.lastAddedIntervalDays) {
+        when {
+            kind == ListKind.HISTORY -> "History" to Insights.recentlyPlayed(events.filter { it.timestamp >= System.currentTimeMillis() - s.recentlyPlayedIntervalDays * 86_400_000L }, lib, 500)
+            kind == ListKind.FAVORITES -> "Favorites" to favOrder.filter { it in favs }.mapNotNull { lib.byId[it] }
+            kind == ListKind.MOST_PLAYED -> "Most played" to Insights.mostPlayed(events, lib, 100)
+            kind == ListKind.RECENTLY_ADDED -> "Last added" to lib.songs.filter { it.dateAdded >= System.currentTimeMillis() - s.lastAddedIntervalDays * 86_400_000L }.sortedByDescending { it.dateAdded }
+            kind.startsWith("mix:") -> MixHolder.mixes.firstOrNull { it.id == kind.removePrefix("mix:") }.let { (it?.title?.replace('\n', ' ') ?: "Mix") to it?.songs.orEmpty() }
+            else -> "" to emptyList()
+        }
     }
     SongListBody(title, "${songs.size} ${if (songs.size == 1) "Song" else "Songs"}", songs, emptyText = when (kind) {
         ListKind.HISTORY, ListKind.MOST_PLAYED -> "Looks like you haven't played any songs yet"
@@ -468,7 +490,7 @@ fun PlayShuffleRow(songs: List<Song>, extra: (@Composable () -> Unit)? = null) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SimpleTopBar(title: String, subtitle: String? = null, actionsContent: @Composable () -> Unit = {}) {
+fun SimpleTopBar(title: String, subtitle: String? = null, onBack: (() -> Unit)? = null, actionsContent: @Composable () -> Unit = {}) {
     val actions = LocalActions.current
     TopAppBar(
         title = {
@@ -477,7 +499,7 @@ fun SimpleTopBar(title: String, subtitle: String? = null, actionsContent: @Compo
                 if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         },
-        navigationIcon = { IconButton(onClick = { actions.nav.popBackStack() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Navigate up") } },
+        navigationIcon = { IconButton(onClick = { if (onBack != null) onBack() else actions.nav.popBackStack() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Navigate up") } },
         actions = { actionsContent() },
         colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
         modifier = Modifier.statusBarsPadding().padding(top = 0.dp),

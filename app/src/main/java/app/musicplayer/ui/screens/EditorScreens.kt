@@ -2,9 +2,14 @@ package app.musicplayer.ui.screens
 
 import app.musicplayer.data.OnlineMetadata
 import app.musicplayer.ui.theme.MonoFamily
+import android.Manifest
 import android.app.Activity
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -41,93 +46,219 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.createSavedStateHandle
+import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavBackStackEntry
 import app.musicplayer.App
+import app.musicplayer.data.CoverStore
 import app.musicplayer.data.Song
 import app.musicplayer.data.TagWriter
+import app.musicplayer.data.decodePicked
 import app.musicplayer.ui.LocalActions
 import app.musicplayer.ui.components.Artwork
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
 
-/** Runs [onGranted] once the user grants write access to the songs (API 30+ consent dialog). */
+/** Runs [onGranted] once the user grants write access to the songs: a consent dialog on API 30+, the storage permission before. */
 @Composable
 internal fun rememberWriteAccess(onDenied: () -> Unit = {}, onGranted: () -> Unit): (List<Song>) -> Unit {
     val ctx = LocalContext.current
-    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { if (it.resultCode == Activity.RESULT_OK) onGranted() else onDenied() }
+    val consent = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { if (it.resultCode == Activity.RESULT_OK) onGranted() else onDenied() }
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { if (it) onGranted() else onDenied() }
     return { songs ->
-        // Folder-granted documents are already writable; MediaStore songs need the consent dialog.
+        // Folder-granted documents are already writable; MediaStore songs need the user's consent.
         val media = songs.filter { !it.isDocument }
-        if (Build.VERSION.SDK_INT >= 30 && media.isNotEmpty()) {
-            val req = MediaStore.createWriteRequest(ctx.contentResolver, media.map { it.uri })
-            launcher.launch(IntentSenderRequest.Builder(req.intentSender).build())
-        } else onGranted()
+        when {
+            media.isEmpty() -> onGranted()
+            Build.VERSION.SDK_INT >= 30 -> try {
+                val req = MediaStore.createWriteRequest(ctx.contentResolver, media.map { it.uri })
+                consent.launch(IntentSenderRequest.Builder(req.intentSender).build())
+            } catch (_: Exception) { onDenied() }
+            ctx.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED -> onGranted()
+            else -> permission.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        }
     }
 }
 
 private val NUMERIC = listOf("Year", "Track number", "Track total", "Disc number", "Disc total")
 /** Fields offered when editing a whole album at once. */
 private val ALBUM_FIELDS = listOf("Album", "Album artist", "Composer", "Genre", "Year", "Disc total")
+private const val EDITS = "edits"
+
+/** The editor's state: it outlives rotation and a save outlives the screen. Typed text also survives the app being killed. */
+private class TagEditorState(private val saved: SavedStateHandle) : ViewModel() {
+    /** What the user typed or picked from a search; a field that isn't here is as in the file. */
+    val edits = mutableStateMapOf<String, String>().apply { saved.get<HashMap<String, String>>(EDITS)?.let { putAll(it) } }
+    val original = mutableStateMapOf<String, String>()
+    var embedded by mutableStateOf<ByteArray?>(null)
+    var cover by mutableStateOf<TagWriter.CoverEdit?>(null)
+    var loaded by mutableStateOf(false)
+    var unreadable by mutableStateOf(false)
+    /** An interrupted save left a song that still has to be restored. */
+    var interrupted by mutableStateOf(false)
+    var saving by mutableStateOf(false)
+    var done by mutableStateOf(false)
+    private var loading = false
+
+    fun value(label: String) = edits[label] ?: original[label].orEmpty()
+
+    fun edit(label: String, value: String) { edits[label] = value; saved[EDITS] = HashMap(edits) }
+
+    fun changed(fields: List<String>) = fields.filter { f -> edits[f].let { it != null && it != original[f].orEmpty() } }
+
+    fun load(songs: List<Song>) {
+        if (loading) return
+        loading = true
+        viewModelScope.launch {
+            val app = App.instance
+            interrupted = songs.count { !TagWriter.restore(app, it) } > 0
+            val sources = songs.filter(TagWriter::canWrite)
+            if (!interrupted && sources.isNotEmpty()) {
+                val contents = sources.firstNotNullOfOrNull { TagWriter.read(app, it) }
+                contents?.let { original.putAll(it.values); embedded = it.cover }
+                unreadable = contents == null
+            }
+            loaded = true
+        }
+    }
+
+    /** After write access was granted for an interrupted save: restore, then show the file. */
+    fun reload(songs: List<Song>) { loading = false; loaded = false; load(songs) }
+
+    fun pick(uri: Uri, report: (String) -> Unit) {
+        viewModelScope.launch {
+            val picture = decodePicked(App.instance, uri, 1500)
+            if (picture == null) { report("Couldn't read that picture"); return@launch }
+            cover = TagWriter.CoverEdit(withContext(Dispatchers.Default) {
+                ByteArrayOutputStream().also { picture.compress(Bitmap.CompressFormat.JPEG, 90, it) }.toByteArray()
+            })
+        }
+    }
+
+    fun save(songs: List<Song>, fields: List<String>, report: (String) -> Unit) {
+        if (saving) return
+        saving = true
+        val app = App.instance
+        val targets = songs.filter(TagWriter::canWrite)
+        // Only what the user changed: rewriting the rest would flatten multiple artists or genres
+        val changes = changed(fields).associateWith { value(it) }
+        val coverEdit = cover
+        val albumId = songs.first().albumId
+        val albumSize = app.repository.library.value.songs.count { it.albumId == albumId }
+        // Not viewModelScope: leaving the screen must not stop a save half way through an album
+        app.scope.launch {
+            var written = 0
+            var error: String? = null
+            targets.forEach { song ->
+                TagWriter.write(app, song, changes, coverEdit)
+                    .onSuccess { written++; app.player.reloadIfCurrent(song.id) }
+                    .onFailure { error = error ?: it.message ?: "Couldn't save" }
+            }
+            var note = ""
+            // The downloaded cover hides what is in the files; it can only go once every song of the album has the new one
+            if (coverEdit != null && written > 0 && CoverStore.has(albumId)) {
+                if (written >= albumSize) CoverStore.remove(albumId) else note = ". The album still shows its downloaded cover"
+            }
+            val skipped = songs.size - targets.size
+            if (skipped > 0) note += ". $skipped in a format that can't be edited"
+            val failed = targets.size - written
+            report(when {
+                failed == 0 -> "Tags saved successfully$note"
+                songs.size == 1 -> "Error: $error"
+                else -> "Couldn't save $failed of ${targets.size} songs: $error"
+            })
+            if (failed == 0) delay(800)
+            done = failed == 0
+            saving = false
+            if (written > 0) app.repository.refresh()
+        }
+    }
+}
 
 @Composable
 fun TagEditorScreen(id: Long) {
     val lib by App.instance.repository.library.collectAsState()
-    val song = lib.byId[id] ?: return
-    TagEditor(listOf(song), TagWriter.FIELDS.keys.toList())
+    val song = lib.byId[id]
+    if (song == null) MissingSong(lib.loaded) else key(id) { TagEditor("tags-$id", listOf(song), TagWriter.FIELDS.keys.toList()) }
 }
 
 @Composable
 fun AlbumTagEditorScreen(albumId: Long) {
     val lib by App.instance.repository.library.collectAsState()
-    val album = lib.album(albumId) ?: return
-    TagEditor(album.songs, ALBUM_FIELDS)
+    val album = lib.album(albumId)
+    if (album == null) MissingSong(lib.loaded) else key(albumId) { TagEditor("albumtags-$albumId", album.songs, ALBUM_FIELDS) }
 }
 
 @Composable
-private fun TagEditor(songs: List<Song>, fields: List<String>) {
-    val app = App.instance
+private fun MissingSong(loaded: Boolean) {
+    Column(Modifier.fillMaxSize()) {
+        SimpleTopBar("Tag editor")
+        if (loaded) Text("This is no longer in the library", Modifier.padding(19.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+private fun TagEditor(stateKey: String, songs: List<Song>, fields: List<String>) {
     val actions = LocalActions.current
-    val ctx = LocalContext.current
+    val ctx = LocalContext.current.applicationContext
     val song = songs.first()
-    val values = remember { mutableStateMapOf<String, String>() }
-    val original = remember { mutableStateMapOf<String, String>() }
-    var discard by remember { mutableStateOf(false) }
-    var embedded by remember { mutableStateOf<ByteArray?>(null) }
-    var coverEdit by remember { mutableStateOf<TagWriter.CoverEdit?>(null) }
-    var tagSearch by remember { mutableStateOf(false) }
-    var coverSearch by remember { mutableStateOf(false) }
-    var saving by remember { mutableStateOf(false) }
-    LaunchedEffect(song.id) {
-        TagWriter.read(ctx, song).let { values.putAll(it); original.putAll(it) }
-        embedded = TagWriter.readCover(ctx, song)
+    val state = viewModel(key = stateKey) { TagEditorState(createSavedStateHandle()) }
+    var discard by rememberSaveable { mutableStateOf(false) }
+    var tagSearch by rememberSaveable { mutableStateOf(false) }
+    var coverSearch by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(state) { state.load(songs) }
+    val entry = LocalViewModelStoreOwner.current as? NavBackStackEntry
+    // Only while this is still the screen showing: a second pop would close the one behind
+    fun leave() { if (actions.nav.currentBackStackEntry?.id == entry?.id) actions.nav.popBackStack() }
+    LaunchedEffect(state.done) { if (state.done) leave() }
+    // Said over whatever shows, as the save goes on after the screen is left
+    val report: (String) -> Unit = { Toast.makeText(ctx, it, Toast.LENGTH_LONG).show() }
+    val pickImage = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri -> if (uri != null) state.pick(uri, report) }
+    val writable = songs.any(TagWriter::canWrite)
+    val editable = state.loaded && writable && !state.unreadable && !state.interrupted && !state.saving
+    val changed = state.changed(fields).size + (if (state.cover != null) 1 else 0)
+    val write = rememberWriteAccess(onDenied = { report("Not saved: no access to the file") }) {
+        if (state.interrupted) state.reload(songs) else state.save(songs, fields, report)
     }
-    val pickImage = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        if (uri != null) ctx.contentResolver.openInputStream(uri)?.use { it.readBytes() }?.let { coverEdit = TagWriter.CoverEdit(it) }
-    }
-    val changedFields = fields.filter { (values[it] ?: "") != (original[it] ?: "") }
-    val changed = changedFields.size + (if (coverEdit != null) 1 else 0)
-    val write = rememberWriteAccess {
-        saving = true
-        app.scope.launch {
-            val edits = if (songs.size == 1) values.filterKeys { it in fields } else changedFields.associateWith { values[it].orEmpty() }
-            val failures = songs.map { TagWriter.write(ctx, it, edits, coverEdit) }.filter { it.isFailure }
-            saving = false
-            actions.toast(if (failures.isEmpty()) "Tags saved successfully" else "Error: ${failures.first().exceptionOrNull()?.message}")
-            if (failures.isEmpty()) { kotlinx.coroutines.delay(800); app.repository.refresh(); actions.nav.popBackStack() }
-        }
-    }
-    androidx.activity.compose.BackHandler(enabled = changed > 0) { discard = true }
+    fun back() { if (changed > 0 && !state.saving) discard = true else leave() }
+    androidx.activity.compose.BackHandler(enabled = changed > 0 && !state.saving) { discard = true }
     androidx.compose.material3.Scaffold(
-        topBar = { SimpleTopBar("Tag editor", if (songs.size > 1) "${song.album} · ${songs.size} songs" else if (changed == 0) "No changes" else "$changed ${if (changed == 1) "CHANGE" else "CHANGES"}") },
+        topBar = {
+            SimpleTopBar(
+                "Tag editor", if (songs.size > 1) "${song.album} · ${songs.size} songs" else if (changed == 0) "No changes" else "$changed ${if (changed == 1) "CHANGE" else "CHANGES"}",
+                onBack = { back() },
+            )
+        },
         floatingActionButton = {
-            androidx.compose.material3.FloatingActionButton(onClick = { if (changed > 0 && !saving) write(songs) else if (changed == 0) actions.toast("No changes") },
-                containerColor = MaterialTheme.colorScheme.primaryContainer, shape = RoundedCornerShape(18.dp)) {
-                if (saving) androidx.compose.material3.CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp) else Icon(Icons.Default.Check, "Save")
+            if (state.saving || state.interrupted || editable) androidx.compose.material3.FloatingActionButton(
+                onClick = {
+                    when {
+                        state.saving -> {}
+                        state.interrupted -> write(songs)
+                        changed > 0 -> write(songs.filter(TagWriter::canWrite))
+                        else -> actions.toast("No changes")
+                    }
+                },
+                containerColor = MaterialTheme.colorScheme.primaryContainer, shape = RoundedCornerShape(18.dp),
+            ) {
+                if (state.saving) androidx.compose.material3.CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp) else Icon(Icons.Default.Check, "Save")
             }
         },
         containerColor = MaterialTheme.colorScheme.background,
@@ -135,20 +266,29 @@ private fun TagEditor(songs: List<Song>, fields: List<String>) {
     ) { pad ->
         Column(Modifier.padding(pad).fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(horizontal = 19.dp)) {
             androidx.compose.foundation.layout.Box(Modifier.fillMaxWidth().padding(top = 8.dp), contentAlignment = Alignment.Center) {
-                val shown: Any? = coverEdit?.let { it.bytes } ?: embedded ?: song.artUri
+                val edit = state.cover
+                val shown: Any? = if (edit != null) edit.bytes else state.embedded ?: song.artUri
                 androidx.compose.foundation.layout.Box {
                     Artwork(shown, Modifier.size(220.dp), RoundedCornerShape(24.dp))
-                    Row(Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (editable) Row(Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         CoverButton(Icons.Outlined.Edit, "Change cover") { pickImage.launch("image/*") }
                         CoverButton(Icons.Outlined.CloudDownload, "Fetch cover art") { coverSearch = true }
-                        if ((coverEdit?.bytes ?: embedded) != null) CoverButton(Icons.Outlined.Delete, "Remove") { coverEdit = TagWriter.CoverEdit(null) }
+                        if (if (edit != null) edit.bytes != null else state.embedded != null) CoverButton(Icons.Outlined.Delete, "Remove") { state.cover = TagWriter.CoverEdit(null) }
                     }
                 }
             }
+            val problem = when {
+                state.interrupted -> "Saving this was interrupted. Tap ✓ to restore the file."
+                !writable -> "This file format's tags can't be edited"
+                state.unreadable -> "Couldn't read this file's tags"
+                else -> null
+            }
+            if (problem != null) Text(problem, color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.fillMaxWidth().padding(top = 10.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
             if (songs.size == 1) {
                 Text(song.fileName, style = MaterialTheme.typography.bodySmall, fontFamily = MonoFamily, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.fillMaxWidth().padding(top = 10.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-                androidx.compose.material3.FilledTonalButton(onClick = { tagSearch = true }, modifier = Modifier.fillMaxWidth().padding(top = 14.dp).height(52.dp)) {
+                androidx.compose.material3.FilledTonalButton(onClick = { tagSearch = true }, enabled = editable, modifier = Modifier.fillMaxWidth().padding(top = 14.dp).height(52.dp)) {
                     Icon(Icons.Outlined.CloudDownload, null); Spacer(Modifier.width(8.dp)); Text("Download tags")
                 }
             }
@@ -156,8 +296,8 @@ private fun TagEditor(songs: List<Song>, fields: List<String>) {
                 style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.tertiary, modifier = Modifier.padding(top = 22.dp, bottom = 8.dp))
             fields.forEach { label ->
                 OutlinedTextField(
-                    value = values[label] ?: "", onValueChange = { values[label] = it }, label = { Text(if (label == "Genre") "Genres" else label) }, singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
+                    value = state.value(label), onValueChange = { state.edit(label, it) }, label = { Text(if (label == "Genre") "Genres" else label) }, singleLine = true,
+                    enabled = editable, shape = RoundedCornerShape(14.dp),
                     keyboardOptions = if (label in NUMERIC) KeyboardOptions(keyboardType = KeyboardType.Number) else KeyboardOptions.Default,
                     modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
                 )
@@ -166,18 +306,18 @@ private fun TagEditor(songs: List<Song>, fields: List<String>) {
         }
     }
     if (tagSearch) TagSearchDialog(
-        initialQuery = listOf(values["Title"] ?: song.title, values["Artist"] ?: song.artist).filter { it.isNotBlank() && it != "Unknown" }.joinToString(" "),
-        onPick = { m -> values.putAll(m.fields()); tagSearch = false },
+        initialQuery = listOf(state.value("Title").ifBlank { song.title }, state.value("Artist").ifBlank { song.artist }).filter { it.isNotBlank() && it != "Unknown" }.joinToString(" "),
+        onPick = { m -> m.fields().forEach { (label, v) -> state.edit(label, v) }; tagSearch = false },
         onClose = { tagSearch = false },
     )
     if (coverSearch) CoverSearchDialog(
-        album = values["Album"] ?: song.album, artist = (values["Album artist"] ?: "").ifBlank { values["Artist"] ?: song.artist },
-        onPick = { coverEdit = TagWriter.CoverEdit(it) }, onClose = { coverSearch = false },
+        album = state.value("Album").ifBlank { song.album }, artist = state.value("Album artist").ifBlank { state.value("Artist").ifBlank { song.artist } },
+        onPick = { state.cover = TagWriter.CoverEdit(it) }, onClose = { coverSearch = false },
     )
     if (discard) AlertDialog(
         onDismissRequest = { discard = false },
         title = { Text("Discard changes?") }, text = { Text("You haven't saved.") },
-        confirmButton = { TextButton(onClick = { discard = false; actions.nav.popBackStack() }) { Text("Discard") } },
+        confirmButton = { TextButton(onClick = { discard = false; leave() }) { Text("Discard") } },
         dismissButton = { TextButton(onClick = { discard = false }) { Text("Keep editing") } },
     )
 }
@@ -201,7 +341,10 @@ internal fun LyricsSearchSheet(song: Song, onDismiss: () -> Unit, onPick: (Strin
     LaunchedEffect(token) {
         results = null; error = null
         runCatching { OnlineMetadata.searchLyrics(query, artist) }
-            .onSuccess { results = it }.onFailure { error = it.message ?: "Network error"; results = emptyList() }
+            .onSuccess { results = it }.onFailure {
+                if (it is CancellationException) throw it
+                error = it.message ?: "Network error"; results = emptyList()
+            }
     }
     androidx.compose.material3.ModalBottomSheet(onDismissRequest = onDismiss, sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.padding(horizontal = 19.dp).padding(bottom = 20.dp)) {

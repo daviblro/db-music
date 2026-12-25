@@ -10,6 +10,7 @@ import androidx.navigation.NavHostController
 import app.musicplayer.App
 import app.musicplayer.data.Album
 import app.musicplayer.data.Artist
+import app.musicplayer.data.NameSplitter
 import app.musicplayer.data.Playlist
 import app.musicplayer.data.Song
 import kotlinx.coroutines.CoroutineScope
@@ -46,6 +47,8 @@ class UiActions(
     var songMenu by mutableStateOf<Song?>(null)
     var songMenuPlaylistId by mutableStateOf<Long?>(null)
     var songMenuQueueIndex by mutableStateOf<Int?>(null)
+    /** Which copy of the song the menu was opened on, for a playlist that holds it more than once. */
+    var songMenuOccurrence by mutableStateOf(0)
     var albumMenu by mutableStateOf<Album?>(null)
     var artistMenu by mutableStateOf<Artist?>(null)
     var playlistMenu by mutableStateOf<Playlist?>(null)
@@ -73,20 +76,34 @@ class UiActions(
 
     fun navigate(route: String) {
         playerExpanded = false
-        nav.navigate(route) { launchSingleTop = true }
+        queueOpen = false
+        // Single top matches the page's pattern, not its arguments: album to album would replace the first one
+        val same = isOnTop(route)
+        nav.navigate(route) { launchSingleTop = same }
+    }
+
+    /** Whether the page on top already shows [route], arguments included. */
+    @Suppress("DEPRECATION")
+    private fun isOnTop(route: String): Boolean {
+        val entry = nav.currentBackStackEntry ?: return false
+        val pattern = entry.destination.route ?: return false
+        return Regex("\\{(\\w+)\\}").replace(pattern) { entry.arguments?.get(it.groupValues[1])?.toString().orEmpty() } == Uri.decode(route)
     }
 
     fun openAlbum(id: Long) = navigate(Routes.album(id))
-    fun openArtist(name: String) {
+    fun openArtist(name: String) = navigate(Routes.artist(singleArtist(name)))
+    fun openAlbumArtist(name: String) = navigate(Routes.artist(singleArtist(name), true))
+
+    /** With several artists in one tag ("A, B") there is no page for the whole of it: the first artist's opens. */
+    private fun singleArtist(name: String): String {
         val s = App.instance.settings.state.value
-        val target = if (s.multipleArtists && s.alwaysFirstArtist) name.split(*s.artistSeparators.toCharArray()).first().trim() else name
-        navigate(Routes.artist(target))
+        if (!s.multipleArtists || (!s.alwaysFirstArtist && App.instance.repository.library.value.artist(name) != null)) return name
+        return NameSplitter.split(name, s.artistSeparators, s.artistWords).first()
     }
-    fun openAlbumArtist(name: String) = navigate(Routes.artist(name, true))
     fun openFolder(path: String) = navigate(Routes.folder(path))
 
-    fun openSongMenu(song: Song, playlistId: Long? = null, queueIndex: Int? = null) {
-        songMenuPlaylistId = playlistId; songMenuQueueIndex = queueIndex; songMenu = song
+    fun openSongMenu(song: Song, playlistId: Long? = null, queueIndex: Int? = null, occurrence: Int = 0) {
+        songMenuPlaylistId = playlistId; songMenuQueueIndex = queueIndex; songMenuOccurrence = occurrence; songMenu = song
     }
 
     fun toast(msg: String) {
